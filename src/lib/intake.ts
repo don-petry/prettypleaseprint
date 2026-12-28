@@ -5,6 +5,7 @@ import { notifyAdmins, storyRef } from "@/lib/authz";
 import type { Actor } from "@/lib/scope";
 import { record } from "@/lib/audit";
 import { WishSchema, type Wish } from "@/lib/catalog";
+import { sizeColumns } from "@/lib/build-volume";
 import { availableSelection } from "@/lib/catalog-data";
 import { activeBenefitLabels } from "@/lib/benefits";
 import { REJECTION_COPY, extensionOf, inspectModel, safeFilename } from "@/lib/models";
@@ -145,6 +146,7 @@ export async function openRequest(
         mimeType: MIME_FOR[extension] ?? "application/octet-stream",
         storageKey: key,
         dims: inspection.dims,
+        ...sizeColumns(inspection.size),
         sourceUrl: origin?.url ?? null,
         modelPageUrl: wish.modelPageUrl,
       },

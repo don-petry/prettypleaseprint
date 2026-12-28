@@ -511,6 +511,63 @@ async function main() {
         `status ${del.status}`);
   check("and the original's file is still in storage afterwards", await fileExists(beforeKey));
 
+  section("a model that does not fit the printer");
+
+  // Set where the owner's save would put it; verify:settings covers the form.
+  const setVolume = (buildVolume: number[]) =>
+    db.instanceSettings.upsert({ where: { id: "instance" }, create: { id: "instance", buildVolume }, update: { buildVolume } });
+  const fitWarning = async (b: Browser, path: string) => {
+    const html = unescapeHtml(rendered(await (await b.go(`${APP}${path}`)).text()));
+    const over = /data-fit-warning="([^"]*)"/.exec(html)?.[1] ?? null;
+    return { over, html };
+  };
+  const volumePinned = /data-setting="buildVolume" data-locked="true"/.test(await (await rubenB.go(`${APP}/admin/settings`)).text());
+  check("the measured size is stored as numbers", story!.sizeX === 78 && story!.sizeY === 40 && story!.sizeZ === 22,
+        JSON.stringify([story!.sizeX, story!.sizeY, story!.sizeZ]));
+  check("print again carried it onto the copy", copy?.sizeX === 78 && copy?.sizeY === 40 && copy?.sizeZ === 22);
+  if (volumePinned) {
+    console.info("  skip  BUILD_VOLUME is set on the stack under test, so a saved build volume is not in force");
+  } else {
+    try {
+      const deepUp = await upload(aylaB, "deep.stl", binaryStl(90, 129.4, 30), { title: "Deep base" });
+      const deepId = Number(((await deepUp.json()) as { id?: number }).id);
+      check("with no build volume set, nothing is said", (await fitWarning(aylaB, `/story/${deepId}?sent=1`)).over === null);
+
+      await setVolume([218, 118, 220]);
+      const sent = await fitWarning(aylaB, `/story/${deepId}?sent=1`);
+      check("the page a requester lands on after sending names what is too large, and only that", sent.over === "depth", `${sent.over}`);
+      check("with the measured size, not the rounded one, and the printer's",
+            sent.html.includes("It is 129.4 mm deep; the printer takes 118 mm."));
+      check("and that turning it would help", sent.html.includes("Turned 90° on the plate, it fits."));
+      check("the printer owner sees the same", (await fitWarning(rubenB, `/story/${deepId}`)).over === "depth");
+      check("Print again says so before it is sent", (await fitWarning(aylaB, `/story/${deepId}/again`)).over === "depth");
+
+      const bigUp = await upload(aylaB, "big.stl", binaryStl(230, 129, 221), { title: "Big block" });
+      const bigId = Number(((await bigUp.json()) as { id?: number }).id);
+      check("a model far too large is still a request, not a refusal", bigUp.status === 200, `status ${bigUp.status}`);
+      const big = await fitWarning(aylaB, `/story/${bigId}`);
+      check("every dimension that is too large is named, and turning is not offered",
+            big.over === "width depth height" && big.html.includes("is not enough") && !big.html.includes("Turned 90°"), `${big.over}`);
+      const bigAgain = await requeue(aylaB, bigId, {});
+      const bigCopy = Number(((await bigAgain.json()) as { story?: { id?: number } }).story?.id);
+      check("a ticket printed again is warned about too", (await fitWarning(aylaB, `/story/${bigCopy}`)).over === "width depth height");
+
+      const exactUp = await upload(aylaB, "exact.stl", binaryStl(218, 118, 220), { title: "Exactly the printer" });
+      const exactId = Number(((await exactUp.json()) as { id?: number }).id);
+      check("exactly the size of the printer fits", (await fitWarning(aylaB, `/story/${exactId}`)).over === null);
+
+      await db.story.update({ where: { id: bigId }, data: { status: "Done" } });
+      check("once it has been printed there is nothing to warn about", (await fitWarning(aylaB, `/story/${bigId}`)).over === null);
+      await db.story.update({ where: { id: bigCopy }, data: { sizeX: null, sizeY: null, sizeZ: null } });
+      check("a ticket from before sizes were stored is not warned about, though its text says it is large",
+            (await db.story.findUnique({ where: { id: bigCopy } }))?.dims === "230 × 129 × 221 mm" &&
+            (await fitWarning(aylaB, `/story/${bigCopy}`)).over === null);
+      await db.story.deleteMany({ where: { id: { in: [deepId, bigId, bigCopy, exactId] } } });
+    } finally {
+      await db.instanceSettings.deleteMany();
+    }
+  }
+
   section("print settings ride on the request (FRR-103)");
 
   const SETTINGS = "0.2mm layers, 25% gyroid infill, supports off, PETG @ 240C";

@@ -88,7 +88,16 @@ the filename:
 Bounding boxes are measured from the actual mesh, honouring the 3MF `unit`
 attribute. Nothing is inferred beyond that — see the estimate decision above.
 
-`npm run verify:models` covers all of this with 32 checks, including a PDF and
+The box is stored twice: as text for reading (`dims`, whole millimetres) and as
+three numbers to a tenth (`sizeX`, `sizeY`, `sizeZ`). The numbers are what a
+model is held to the printer's build volume with, if the owner has set one
+(`checkFit` in `src/lib/build-volume.ts`). Not fitting is **a warning, never a
+refusal**: a model can be scaled or tilted in the slicer, and the app does not
+know which. It is worked out when the ticket is read, so a changed build volume
+applies to the tickets already waiting. A ticket from before the numbers were
+stored has none and shows no warning; its rounded text is not used instead.
+
+`npm run verify:models` covers all of this with 58 checks, including a PDF and
 an ELF binary renamed `.stl`, an STL that lies about its triangle count, a
 traversal path inside a 3MF, and a zip bomb.
 
@@ -570,6 +579,7 @@ src/lib/
   catalog.ts             request schemas, priorities and catalogue types, shared with the browser
   catalog-data.ts        live material/colour reads and the authoritative lookup
   models.ts              upload validation + mesh measurement
+  build-volume.ts        whether a measured model fits the printer — pure
   intake.ts              bytes into a ticket — shared by upload and import
   import.ts              fetching a model from Printables, and what it refuses
   import-source.ts       what counts as a link, and which sources are on

@@ -142,6 +142,9 @@ export const STORY_FIELDS = {
   fileSize: true,
   mimeType: true,
   dims: true,
+  sizeX: true,
+  sizeY: true,
+  sizeZ: true,
   sourceUrl: true,
   createdAt: true,
   updatedAt: true,
@@ -635,6 +638,7 @@ export async function requeueStory(
       colorName: true, tip: true, note: true, printSettings: true,
       filename: true, fileSize: true,
       mimeType: true, storageKey: true, dims: true, sourceUrl: true, uploaderId: true,
+      sizeX: true, sizeY: true, sizeZ: true,
       modelPageUrl: true
     },
   });
@@ -718,6 +722,9 @@ export async function requeueStory(
       mimeType: src.mimeType,
       storageKey: destKey,
       dims: src.dims,
+      sizeX: src.sizeX,
+      sizeY: src.sizeY,
+      sizeZ: src.sizeZ,
       // The same model from the same place; a reprint did not stop having come
       // from there.
       sourceUrl: src.sourceUrl,

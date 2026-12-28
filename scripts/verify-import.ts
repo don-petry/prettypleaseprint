@@ -327,6 +327,9 @@ async function main() {
   check("the filename is the site's, the size is what arrived",
         story?.filename === "benchy.stl" && story?.fileSize === 684, `${story?.filename} ${story?.fileSize}`);
   check("dimensions were measured from the fetched bytes", story?.dims === "40 × 20 × 10 mm", story?.dims ?? "");
+  check("and kept as numbers, as an upload's are",
+        story?.sizeX === 40 && story?.sizeY === 20 && story?.sizeZ === 10 && payload.story?.file?.sizeMm?.x === 40,
+        JSON.stringify([story?.sizeX, story?.sizeY, story?.sizeZ, payload.story?.file?.sizeMm]));
   check("the wish was stored as an upload's would be",
         story?.material === "PETG" && story?.colorName === "Slate" && story?.title === "Benchy for the shelf");
   check("where it came from is on the ticket",
