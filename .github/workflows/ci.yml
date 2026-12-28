@@ -23,7 +23,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, household]
     # The daily traffic snapshot writes only here. Rebuilding the whole stack
     # for a row of numbers would burn twenty minutes a day and republish
     # byte-identical images.
