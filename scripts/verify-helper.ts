@@ -13,8 +13,9 @@
  * DESTRUCTIVE: wipes users, stories and the library. Development database only.
  */
 import "./_env";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 
 import { db } from "../src/lib/db";
 import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
@@ -118,16 +119,20 @@ function modelForm(fields: Record<string, string>, bytes?: Uint8Array, filename 
 }
 
 type Probe = { refused: string | null; answers: Record<string, number>; oversized: { status: number; read: boolean } | null };
-/** The same routes in an app started with another REQUEST_TOKEN, or none. */
-function probe(token: string | undefined, sends: string): Probe {
+/**
+ * The same routes in an app started with another REQUEST_TOKEN, or none.
+ *
+ * Not `execFileSync`: it stops this process for seconds, in which the app
+ * closes the connection `fetch` kept open and `fetch` does not hear of it.
+ */
+async function probe(token: string | undefined, sends: string): Promise<Probe> {
   const { REQUEST_TOKEN: _, ...env } = process.env;
-  const stdout = execFileSync(
+  const { stdout } = await promisify(execFile)(
     "node_modules/.bin/tsx",
     ["--import", "./scripts/_server-only.mjs", "scripts/request-token-probe.ts"],
     {
       encoding: "utf8",
       env: { ...env, PROBE_SENDS: sends, ...(token === undefined ? {} : { REQUEST_TOKEN: token }) } as NodeJS.ProcessEnv,
-      stdio: ["ignore", "pipe", "pipe"],
     },
   );
   return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? '{"refused":null,"answers":{},"oversized":null}') as Probe;
@@ -165,20 +170,20 @@ async function main() {
 
   // ------------------------------------------------------------------
   section("off unless it is set, and set properly");
-  const off = probe(undefined, TOKEN);
+  const off = await probe(undefined, TOKEN);
   check("with no REQUEST_TOKEN every endpoint is a 404, token or not",
         Object.keys(off.answers).length === 8 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("and the app starts as it always did", off.refused === null, off.refused ?? "");
-  const empty = probe("", "");
+  const empty = await probe("", "");
   check("an empty one is the same, and an empty header does not match it",
         empty.refused === null && Object.keys(empty.answers).length === 8 && Object.values(empty.answers).every((s) => s === 404),
         JSON.stringify(empty));
   const short = "only-thirty-one-characters-long";
-  const tooShort = probe(short, short);
+  const tooShort = await probe(short, short);
   check("one of 31 characters stops the app, by name and without quoting it",
         short.length === 31 && (tooShort.refused ?? "").includes("REQUEST_TOKEN") && !(tooShort.refused ?? "").includes(short),
         JSON.stringify(tooShort));
-  const spaced = probe(`${TOKEN} `, TOKEN);
+  const spaced = await probe(`${TOKEN} `, TOKEN);
   check("so does one with a space in it", (spaced.refused ?? "").includes("REQUEST_TOKEN"), JSON.stringify(spaced));
 
   // ------------------------------------------------------------------
@@ -259,7 +264,7 @@ async function main() {
     const r = await helper("POST", "library", body);
     check(`${what}: ${status}`, r.status === status && typeof r.body?.error === "string", `status ${r.status}`);
   }
-  const large = probe(TOKEN, TOKEN).oversized;
+  const large = (await probe(TOKEN, TOKEN)).oversized;
   check("one that says it is a gigabyte: 413, with the route reading none of it",
         large?.status === 413 && !large.read, JSON.stringify(large));
   check("and none of those left an entry", (await db.libraryModel.count()) === entriesBefore);
