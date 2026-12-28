@@ -26,6 +26,7 @@ const NAV: Record<Actor["role"], Array<{ key: NavKey; href: string }>> = {
   client: [
     { key: "rail", href: "/board" },
     { key: "orderUp", href: "/upload" },
+    { key: "library", href: "/library" },
     { key: "myOrders", href: "/me" },
     { key: "history", href: "/history" },
     { key: "featureRequests", href: "/frr" },
@@ -33,6 +34,7 @@ const NAV: Record<Actor["role"], Array<{ key: NavKey; href: string }>> = {
   admin: [
     { key: "pass", href: "/queue" },
     { key: "rail", href: "/board" },
+    { key: "library", href: "/library" },
     { key: "books", href: "/me" },
     { key: "materials", href: "/admin/catalog" },
     { key: "history", href: "/history" },

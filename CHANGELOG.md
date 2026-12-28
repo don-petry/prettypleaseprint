@@ -35,6 +35,16 @@ Notable changes. Every entry names a released version; deployments pin
   the API; tickets from before have none and show no warning. One additive
   migration; the previous image runs on top of it. See
   [The size of the printer](docs/deployment.md#the-size-of-the-printer).
+- **A shared library of models anyone can request from.** Everyone signed in
+  gets a **Library** page to browse and search by title, with dimensions,
+  designer, licence, a link to the source and a 3D preview on request. **Request
+  this** opens the ordinary form with the model already chosen, and the ticket
+  waits in `Requested` like an upload. Admins add a model from a file or from a
+  ticket, edit what it says and retire it. A model added from a ticket brings
+  its file and nothing about who asked. Entries and tickets each own their copy
+  of the file, so retiring one or withdrawing the other breaks nothing. The JSON
+  API has it at `/api/library`, and `npm run migrate:storage` checks the
+  library's files too. One migration, which only adds a table; nothing to set.
 
 - **A request can start from a Thingiverse link**, as it can from a Printables
   one: paste the address of a model's page, pick one of its `.stl` or `.3mf`

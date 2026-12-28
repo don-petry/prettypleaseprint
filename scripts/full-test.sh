@@ -22,7 +22,7 @@
 #      stops any other ppp stack and renames its containers out of the way, and
 #      raises the stack under its own project name on a data directory outside
 #      the repository.
-#   4. The nine integration suites in CI's order, all of them even after one
+#   4. The integration suites in CI's order, all of them even after one
 #      fails, then the two image pins CI keeps, and that the app's bundle has
 #      every catalogue in messages/.
 #   5. Takes the stack down, removes its data, puts the three env files back
@@ -66,7 +66,7 @@
 #   PPP_FULLTEST_OUT             where logs and the data directory go
 #                                (default: a fresh directory under $TMPDIR)
 #   PPP_FULLTEST_HEALTH_TIMEOUT  seconds to wait for /api/health (default 120)
-#   CHROME_PATH                  passed through to verify:passkey
+#   CHROME_PATH                  passed through to verify:library and verify:passkey
 
 set -euo pipefail
 
@@ -122,7 +122,7 @@ PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030}"
 # In CI's order (the `verify` job of .github/workflows/ci.yml). A test pins
 # this list to that file, because the hand-rolled predecessor of this script
 # had quietly lost verify:catalog.
-SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:settings verify:api verify:passkey probe:security"
+SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:settings verify:api verify:passkey probe:security"
 
 ENV_FILES=".env .env.backup .env.docker"
 

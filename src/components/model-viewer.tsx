@@ -11,8 +11,9 @@ import { VIEWER_MAX_BYTES } from "@/lib/upload-limits";
  *
  * Replaces the stand-in primitive the prototype used — it could not parse a
  * mesh, so it drew a torus knot and hoped. This loads the actual uploaded
- * `.stl` or `.3mf` from `/api/models/[id]`, which is same-origin and scoped
- * by the ownership rule, so nothing here needs a CSP relaxation.
+ * `.stl` or `.3mf` from `src`: `/api/models/[id]` for a ticket, which is scoped
+ * by the ownership rule, or `/api/library/[id]/model`. Both are same-origin,
+ * so nothing here needs a CSP relaxation.
  *
  * three.js is ~600 KB, so it is imported dynamically inside the effect: it is
  * fetched when someone opens a ticket, and never on the board or the queue.
@@ -48,19 +49,24 @@ class ViewerProblem extends Error {
 }
 
 export function ModelViewer({
-  storyId,
+  src,
   filename,
   colorHex,
   dims,
   fileSize,
+  compact = false,
 }: {
-  storyId: number;
+  /** The route that serves the bytes. */
+  src: string;
   filename: string;
-  colorHex: string;
+  /** Left out for a library entry, which has no colour until it is asked for. */
+  colorHex?: string;
   /** Used for the text alternative, so the canvas is not a dead end. */
   dims: string | null;
   /** Measured on upload. Decides whether the preview is attempted at all. */
   fileSize: number;
+  /** Shorter, for a card in a grid. */
+  compact?: boolean;
 }) {
   const t = useTranslations("viewer");
   const host = useRef<HTMLDivElement>(null);
@@ -86,6 +92,8 @@ export function ModelViewer({
     if (!el) return;
 
     let disposed = false;
+    // Moving on to another card should stop this download, not just ignore it.
+    const abort = new AbortController();
     let frame = 0;
     let cleanupInput: (() => void) | undefined;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,7 +106,7 @@ export function ModelViewer({
         const { STLLoader } = await import("three/examples/jsm/loaders/STLLoader.js");
         const { ThreeMFLoader } = await import("three/examples/jsm/loaders/3MFLoader.js");
 
-        const response = await fetch(`/api/models/${storyId}`);
+        const response = await fetch(src, { signal: abort.signal });
         if (!response.ok) {
           throw new ViewerProblem(response.status === 404 ? "notAvailable" : "notFetched");
         }
@@ -154,7 +162,7 @@ export function ModelViewer({
         scene.add(rim);
 
         const material = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(colorHex),
+          color: colorHex ? new THREE.Color(colorHex) : token("aqua"),
           roughness: 0.62,
           metalness: 0.05,
         });
@@ -304,11 +312,12 @@ export function ModelViewer({
 
     return () => {
       disposed = true;
+      abort.abort();
       if (frame) cancelAnimationFrame(frame);
       cleanupInput?.();
       renderer?.dispose?.();
     };
-  }, [storyId, filename, colorHex, tooLarge]);
+  }, [src, filename, colorHex, tooLarge]);
 
   if (tooLarge) return null;
 
@@ -318,7 +327,7 @@ export function ModelViewer({
           described here instead — the handoff asks for exactly this. */}
       <div
         ref={host}
-        className="h-[380px] w-full"
+        className={`${compact ? "h-[240px]" : "h-[380px]"} w-full`}
         role="img"
         aria-label={dims ? t("ariaDims", { filename, dims }) : t("aria", { filename })}
       />

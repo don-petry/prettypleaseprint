@@ -47,6 +47,19 @@ export type Again = {
   printSettings: string;
 };
 
+/**
+ * A library entry being requested. Like `Again` there is no dropzone, because
+ * the server has the file; unlike it there is no old wish, so the form opens
+ * with its usual defaults and only the title and link filled in.
+ */
+export type FromLibrary = {
+  id: number;
+  title: string;
+  filename: string;
+  fileSize: number;
+  sourceUrl: string | null;
+};
+
 type Phase =
   | { kind: "idle" }
   | { kind: "uploading"; percent: number }
@@ -120,12 +133,14 @@ export function UploadForm({
   catalog,
   benefits,
   again,
+  library,
   importSources = [],
 }: {
   owner: string;
   catalog: CatalogMaterialChoice[];
   benefits: Benefit[];
   again?: Again;
+  library?: FromLibrary;
   /** The sites this instance imports from. Empty hides the link step entirely. */
   importSources?: ImportSource[];
 }) {
@@ -145,6 +160,8 @@ export function UploadForm({
   const preferredLabels = benefits.filter((b) => b.preferred).map((b) => b.label);
   const defaultTip = preferredLabels[0] ?? benefits[0]?.label ?? "";
   const router = useRouter();
+  // The model is chosen already, and the server holds it.
+  const chosen = Boolean(again || library);
   const inputRef = useRef<HTMLInputElement>(null);
   // Printing again starts from what was asked for last time — where that is
   // still on the shelf. A material, colour or benefit the owner has since
@@ -169,7 +186,7 @@ export function UploadForm({
   const [link, setLink] = useState("");
   const [linked, setLinked] = useState<Linked>({ kind: "idle" });
 
-  const [title, setTitle] = useState(again?.title ?? "");
+  const [title, setTitle] = useState(again?.title ?? library?.title ?? "");
   const [material, setMaterial] = useState<string>(initialMaterial.name);
   const [quantity, setQuantity] = useState<number>(again?.quantity ?? 1);
   // What is in the "type a number" box while it is being typed in, or null
@@ -184,7 +201,7 @@ export function UploadForm({
     again && (tipStillOffered || benefits.length === 0) ? again.tip : defaultTip,
   );
   const [note, setNote] = useState(again?.note ?? "");
-  const [modelPageUrl, setModelPageUrl] = useState(again?.modelPageUrl ?? "");
+  const [modelPageUrl, setModelPageUrl] = useState(again?.modelPageUrl ?? library?.sourceUrl ?? "");
   const [printSettings, setPrintSettings] = useState(again?.printSettings ?? "");
 
   /**
@@ -305,13 +322,14 @@ export function UploadForm({
   }
 
   /**
-   * Printing again sends the wish and nothing else — there are no bytes to
-   * move, so no progress to watch and no reason for XHR.
+   * Printing again, or asking for something in the library, sends the wish and
+   * nothing else — there are no bytes to move, so no progress to watch and no
+   * reason for XHR.
    */
-  async function sendAgain(source: Again) {
+  async function sendWish(path: string) {
     setPhase({ kind: "uploading", percent: 100 });
     try {
-      const res = await fetch(`/api/stories/${source.id}/requeue`, {
+      const res = await fetch(path, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title, material, colorName: color, quantity, priority, tip, note, modelPageUrl, printSettings }),
@@ -334,7 +352,8 @@ export function UploadForm({
     // Enter in the quantity box submits without blurring it; show what is
     // actually being sent rather than a half-typed draft.
     setQuantityDraft(null);
-    if (again) return void sendAgain(again);
+    if (again) return void sendWish(`/api/stories/${again.id}/requeue`);
+    if (library) return void sendWish(`/api/library/${library.id}/request`);
     if (linked.kind === "listed" && picked) return void sendImport(linked.url, picked.id);
     if (!file) return;
 
@@ -414,6 +433,17 @@ export function UploadForm({
           </p>
         </div>
       )}
+      {library && (
+        <div className="rounded-panel border-[3px] border-ink bg-porcelain px-[22px] py-[17.6px] shadow-stamp">
+          <p className="m-0 font-mono text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-3">
+            {t("fromLibrary")}
+          </p>
+          <p className="m-0 mt-[4px] break-words font-display text-[19px] text-ink">{library.title}</p>
+          <p className="m-0 mt-[3px] break-words font-mono text-[12px] tracking-[0.04em] text-ink-3">
+            {t("fromLibraryHint", { filename: library.filename, size: bytes(library.fileSize) })}
+          </p>
+        </div>
+      )}
       {gone.length > 0 && (
         <div className="mt-[13.2px]">
           <Notice tone="warn">
@@ -426,7 +456,7 @@ export function UploadForm({
       )}
 
       {/* ---- dropzone ---- */}
-      {!again && <label
+      {!chosen && <label
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -493,7 +523,7 @@ export function UploadForm({
       </label>}
 
       {/* ---- or a link (only where the instance has switched importing on) ---- */}
-      {!again && importSources.length > 0 && (
+      {!chosen && importSources.length > 0 && (
         <div className="mt-[17.6px]">
           <Label htmlFor="import-link">{t("pasteLink", { sources: sourceNames })}</Label>
           <div className="flex flex-wrap gap-[8.8px]">
@@ -820,19 +850,19 @@ export function UploadForm({
 
       {/* ---- actions ---- */}
       <div className="mt-[26.4px] flex flex-wrap items-center gap-[13.2px]">
-        <Button type="submit" disabled={(!file && !again && !picked) || busy} className="px-[30px]">
+        <Button type="submit" disabled={(!file && !chosen && !picked) || busy} className="px-[30px]">
           {busy
-            ? again ? t("sending") : picked ? t("fetching") : t("sendingPercent", { percent: phase.percent })
+            ? chosen ? t("sending") : picked ? t("fetching") : t("sendingPercent", { percent: phase.percent })
             : again ? t("sendAgain", { owner }) : t("send", { owner })}
         </Button>
         <Button
           type="button"
           variant="ghost"
-          onClick={() => router.push(again ? `/story/${again.id}` : "/board")}
+          onClick={() => router.push(again ? `/story/${again.id}` : library ? `/library/${library.id}` : "/board")}
         >
           {t("cancel")}
         </Button>
-        {!file && !again && !picked && (
+        {!file && !chosen && !picked && (
           <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-ink-3">{t("pickFile")}</span>
         )}
       </div>

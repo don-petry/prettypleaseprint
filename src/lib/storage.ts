@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 
@@ -46,12 +46,16 @@ import { DIR_MODE, FILE_MODE } from "@/lib/storage-layout";
  *
  * A key built from user input is how path traversal and object overwrites
  * happen. The display name lives in the database column instead.
+ *
+ * `area` is the top directory: tickets' files under `models/`, the library's
+ * under `library/`. Nothing depends on the difference, since both are found by
+ * the key their row names. It is there for whoever is looking at the volume.
  */
-export function storageKeyFor(extension: string): string {
+export function storageKeyFor(extension: string, area: "models" | "library" = "models"): string {
   const now = new Date();
   const yyyymm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
   const ext = extension === ".3mf" ? "3mf" : "stl";
-  return `models/${yyyymm}/${randomUUID()}.${ext}`;
+  return `${area}/${yyyymm}/${randomUUID()}.${ext}`;
 }
 
 /**
@@ -130,6 +134,20 @@ export async function openModel(key: string): Promise<{ stream: Readable; size: 
   }
   if (!info.isFile()) return null;
   return { stream: createReadStream(path), size: info.size };
+}
+
+/**
+ * The whole file in memory, for a caller that has to inspect it again. Null
+ * when it is not there, as `openModel`. Up to the upload cap, so hold one of
+ * the slots in `upload-slots.ts` around it, exactly as an upload does.
+ */
+export async function readModel(key: string): Promise<Uint8Array | null> {
+  try {
+    return await readFile(pathFor(key));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** Idempotent, like `DeleteObject` was: gone already is not an error. */

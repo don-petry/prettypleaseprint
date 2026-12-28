@@ -100,7 +100,7 @@ export default async function StoryPage({
             ) : (
               <NextIntlClientProvider messages={viewerMessages} timeZone="UTC">
                 <ModelViewer
-                  storyId={story.id}
+                  src={`/api/models/${story.id}`}
                   filename={story.filename}
                   colorHex={story.colorHex}
                   dims={story.dims}
@@ -382,6 +382,14 @@ export default async function StoryPage({
                   flagReason={story.flagReason}
                   from={`/story/${story.id}`}
                 />
+                {/* Opens a form and adds nothing by itself: what the library
+                    says about the model is written there, not taken from here. */}
+                <Link
+                  href={`/library/new?story=${story.id}`}
+                  className="mt-[13.2px] inline-block font-mono text-[12px] font-bold uppercase tracking-[0.06em] text-ink-2 underline underline-offset-4 hover:text-cherry-dk"
+                >
+                  {ownerWords("addToLibrary")}
+                </Link>
               </section>
             )}
           </div>
