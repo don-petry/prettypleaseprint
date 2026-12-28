@@ -47,6 +47,7 @@
     "nav": {
       "rail": "Le rail",
       "orderUp": "Passer commande",
+      "library": "Bibliothèque",
       "myOrders": "Mes commandes",
       "history": "Historique",
       "featureRequests": "Boîte à idées",
@@ -155,6 +156,7 @@
   "notification": {
     "storyUploaded": "{actor} a envoyé « {title} ».",
     "storyImported": "{actor} a importé « {title} ».",
+    "storyFromLibrary": "{actor} a demandé « {title} » depuis la bibliothèque.",
     "storyMoved": "{status, select, Requested {{actor} a renvoyé « {title} » parmi les demandes.} Accepted {{actor} a accepté « {title} ».} Printing {{actor} a lancé l’impression de « {title} ».} Delivery {{actor} a terminé « {title} » : prêt à récupérer.} Done {{actor} a remis « {title} ».} Declined {{actor} a refusé « {title} ».} other {{actor} a passé « {title} » à l’étape {status}.}}",
     "storyDeclined": "{actor} a refusé « {title} ».",
     "storyFlagged": "{actor} a signalé un souci sur « {title} » : {reason}",
@@ -451,7 +453,8 @@
     "clearFlag": "Lever le signalement",
     "decline": "Refuser",
     "declineConfirm": "Refuser ce ticket ? C’est définitif.",
-    "declineYes": "Oui, refuser"
+    "declineYes": "Oui, refuser",
+    "addToLibrary": "L’ajouter à la bibliothèque"
   },
   "conversation": {
     "title": "On en parle",
@@ -532,6 +535,8 @@
       "droppedMidUpload": "La connexion a été coupée pendant l’envoi.",
       "sameFile": "Même fichier que {ref} — rien à renvoyer",
       "sameFileHint": "{size} · changez ce que vous voulez ci-dessous, ou envoyez-la telle quelle",
+      "fromLibrary": "Depuis la bibliothèque, rien à envoyer",
+      "fromLibraryHint": "{filename} · {size}",
       "gone": "{count, plural, one {{what} n’est plus à la carte, alors on a mis quelque chose qui l’est.} other {{what} ne sont plus à la carte, alors on a mis ce qui l’est.}} Vérifiez avant d’envoyer.",
       "materialIn": "{material} en {colour}",
       "quoted": "« {tip} »",
@@ -580,6 +585,77 @@
       "send": "L’envoyer à {owner}",
       "cancel": "Annuler",
       "pickFile": "Choisissez un fichier pour continuer."
+    }
+  },
+  "library": {
+    "kicker": "Vérifié et prêt",
+    "title": "La bibliothèque",
+    "lead": "Des modèles que quelqu’un a déjà trouvés et vérifiés. Choisissez-en un, une matière et une couleur, et {owner} reçoit la demande comme n’importe quelle autre.",
+    "searchLabel": "Chercher par titre",
+    "search": "Chercher",
+    "clear": "Effacer la recherche",
+    "empty": "Rien sur l’étagère pour l’instant.",
+    "noMatch": "Rien dans la bibliothèque ne correspond à « {q} ».",
+    "older": "Plus anciens →",
+    "newest": "← Les plus récents",
+    "by": "par {designer}",
+    "licence": "Licence : {licence}",
+    "source": "Source ↗",
+    "noDesigner": "auteur non renseigné",
+    "noLicence": "licence non renseignée",
+    "dimsUnknown": "dimensions inconnues",
+    "request": "Demander ce modèle",
+    "back": "← Retour à la bibliothèque",
+    "download": "Télécharger le fichier",
+    "facts": {
+      "size": "Taille",
+      "designer": "Auteur",
+      "licence": "Licence",
+      "source": "Source",
+      "notRecorded": "non renseigné"
+    },
+    "requestPage": {
+      "kicker": "Depuis la bibliothèque",
+      "title": "Un comme celui-ci, s’il vous plaît",
+      "lead": "Le modèle est déjà choisi. Dites en quelle matière et combien, et {owner} en décide comme pour toute autre demande."
+    },
+    "preview": {
+      "show": "Voir en 3D",
+      "tooLarge": "Trop gros pour un aperçu ici ({size})"
+    },
+    "fields": {
+      "title": "Titre",
+      "designer": "Auteur (facultatif)",
+      "licence": "Licence (facultatif)",
+      "source": "Lien vers la page du modèle (facultatif)"
+    },
+    "owner": {
+      "add": "Ajouter un modèle",
+      "showRetired": "Voir les modèles retirés",
+      "showCurrent": "Retour à l’étagère",
+      "retired": "Retiré",
+      "edit": "Modifier la fiche",
+      "save": "Enregistrer",
+      "retire": "Le retirer",
+      "retireHint": "Plus personne ne pourra le demander. Les tickets déjà ouverts gardent leur propre fichier, et vous pourrez le remettre.",
+      "restore": "Le remettre",
+      "restoreHint": "Celui-ci n’est plus sur l’étagère. Seules les personnes qui s’occupent de l’imprimante le voient."
+    },
+    "newPage": {
+      "kicker": "Garnir l’étagère",
+      "title": "Ajouter un modèle",
+      "lead": "Tout le monde ici pourra le voir et le demander.",
+      "leadTicket": "Ceci copie le modèle de {ref} dans la bibliothèque. Tout le monde ici pourra le voir et le demander."
+    },
+    "add": {
+      "file": "Le modèle, .stl ou .3mf",
+      "ticketFile": "Le fichier de {ref}, {size}",
+      "ticketHint": "Seul le fichier est copié. Le titre et le lien ci-dessous viennent du ticket : vérifiez qu’ils ne disent rien de la personne qui l’a demandé. Un .3mf garde aussi ce que son fichier contient, comme le nom d’un auteur.",
+      "send": "L’ajouter à la bibliothèque",
+      "sending": "Ajout…",
+      "cancel": "Annuler",
+      "failed": "Ça n’est pas passé. Réessayez.",
+      "dropped": "La connexion a été coupée. Réessayez."
     }
   }
 }

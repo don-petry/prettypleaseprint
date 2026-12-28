@@ -374,6 +374,40 @@ model Story {
   @@map("story")
 }
 
+/// A model an admin has checked and put in the library, for anyone signed in to
+/// request. See src/lib/library.ts.
+///
+/// It owns its file: adding from a ticket copies the bytes, and so does
+/// requesting, so no two rows ever name the same one. Retiring sets
+/// `retiredAt` and keeps the file, so it can be undone.
+///
+/// Who added it, and from which ticket, is on the audit trail and not here:
+/// every member reads these rows, and whose request it was is not theirs.
+model LibraryModel {
+  id    Int    @id @default(autoincrement())
+  title String
+
+  /// What an admin typed, or null for "not recorded".
+  designer  String?
+  license   String?
+  /// The model's page: https only, checked on the way in like a ticket's.
+  sourceUrl String?
+
+  // --- the library's own copy, beside the tickets' under MODELS_ROOT ---
+  filename   String
+  fileSize   Int
+  mimeType   String
+  storageKey String  @unique
+  dims       String?
+
+  retiredAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([retiredAt, id])
+  @@map("libraryModel")
+}
+
 /// A material the printer owner can currently offer. Disabling an entry only
 /// removes it from new requests; stories keep their material snapshot.
 model CatalogMaterial {

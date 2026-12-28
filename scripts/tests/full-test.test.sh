@@ -113,7 +113,7 @@ S="$STUB/state"
 if [ "${1:-} ${2:-}" = "run -s" ]; then
   script="${3:-}"
   case "$script" in
-    typecheck|check:links|verify:models|verify:auth|verify:sso|verify:upload|verify:import|verify:queue|verify:frr|verify:benefits|verify:catalog|verify:settings|verify:api|verify:passkey|probe:security) ;;
+    typecheck|check:links|verify:models|verify:auth|verify:sso|verify:upload|verify:import|verify:queue|verify:frr|verify:benefits|verify:catalog|verify:library|verify:settings|verify:api|verify:passkey|probe:security) ;;
     check:messages)
       # Its last line, in the shape scripts/check-messages.ts prints it.
       if [ -e "$S/messages-warn" ]; then echo "check:messages — 0 error(s), 2 warning(s)"; fi ;;
@@ -260,7 +260,7 @@ stack_now() { local f; for f in "$T/stub/state/c"/*; do [ -e "$f" ] && printf '%
 restored() { eq "the three env files" "$(envsum)" "$ENV0"; nok "the saved copies are still there" test -e "$SAVED"; }
 suites_run() { grep -E '^npm run -s (verify|probe):' "$T/stub/log" | grep -v 'verify:models' | awk '{print $4}' | tr '\n' ' '; }
 
-ALL_SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:settings verify:api verify:passkey probe:security "
+ALL_SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:settings verify:api verify:passkey probe:security "
 
 # ============================================================================
 # 31, F3, F4, R8. refusing

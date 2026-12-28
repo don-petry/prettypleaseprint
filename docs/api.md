@@ -74,6 +74,12 @@ no header that names a user.
 | `POST` | `/api/import/files` | What a link to a model offers: the model and its printable files. `501` unless the instance imports. |
 | `POST` | `/api/import` | Open a request from one of those files instead of an upload. |
 | `GET` | `/api/models/{id}` | The model's bytes. |
+| `GET` | `/api/library` | The shared library, newest first. `?q=` searches titles; `?retired=true` finds an admin the retired ones. |
+| `POST` | `/api/library` | Add a model: multipart with a file, or JSON with a `storyId` whose file to copy. *Admins.* |
+| `GET` | `/api/library/{id}` | One entry. |
+| `PATCH` | `/api/library/{id}` | Change what it says, or retire and restore it with `retired`. *Admins.* |
+| `POST` | `/api/library/{id}/request` | Open a request for it: an upload's fields, without the file. |
+| `GET` | `/api/library/{id}/model` | The entry's bytes. |
 | `GET` | `/api/openapi.json` | This surface, machine-readable. |
 | | `/api/auth/*` | Every Better Auth endpoint — sign-in, passkeys, admin, reset. |
 
@@ -128,6 +134,21 @@ curl -s https://print.example/api/upload \
   -F title='Cable clip' -F material=PETG -F colorName=Slate \
   -F quantity=2 -F tip='A beer' -F note='Teal if you have it'
 ```
+
+A request from the library is the same request with the file already on the
+server. The same checks run and the ticket starts `Requested`; leave the title
+or `modelPageUrl` out and they come from the entry. Each entry also carries
+`page` and `requestPage`, the addresses a person would open, so a search built
+on `GET /api/library` can link straight to the form.
+
+```bash
+curl -s "https://print.example/api/library?q=clip" -H "authorization: Bearer $TOKEN"
+curl -s https://print.example/api/library/7/request \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"material":"PETG","colorName":"Slate","quantity":2,"tip":"A beer"}'
+```
+
+An entry that has been retired since answers `409`.
 
 ## Errors
 

@@ -701,8 +701,8 @@ async function main() {
   };
   const OWNER_ONLY = ["header.role.owner", "header.feedTitle.owner", "header.nav.guestList", "header.nav.byPerson"];
   const HEADER_ONLY = ["header.account.signOut", "header.activity.markAllRead", ...OWNER_ONLY];
-  const OWNER_NAV = ["pass", "rail", "books", "materials", "byPerson", "benefits", "guestList", "audit"].map((k) => `header.nav.${k}`);
-  const MEMBER_NAV = ["rail", "orderUp", "myOrders", "history", "featureRequests"].map((k) => `header.nav.${k}`);
+  const OWNER_NAV = ["pass", "rail", "library", "books", "materials", "byPerson", "benefits", "guestList", "audit"].map((k) => `header.nav.${k}`);
+  const MEMBER_NAV = ["rail", "orderUp", "library", "myOrders", "history", "featureRequests"].map((k) => `header.nav.${k}`);
   // The owner's words on the print-request track, read off the catalogue
   // rather than listed: everything under `queue` (the pass) and
   // `ownerControls` (their panel on a ticket), and every `….owner` line the

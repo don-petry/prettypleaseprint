@@ -29,6 +29,10 @@
  * depends on who is looking (`board.kicker.owner`, `conversation.placeholder.owner`).
  * verify:auth reads a member's rail and ticket for them, in every language.
  *
+ * The library sends the viewer's words and its cards' own. `libraryAdd` is the
+ * exception to "words only the owner sees are never in a group": it goes to
+ * /library/new and nowhere else, and a member asking for that page gets a 404.
+ *
  * A client component that asks for a group not listed here would render the
  * key's name. `npm run check:messages` reads every `useTranslations("…")` in a
  * "use client" file and fails when one is not covered, so add the group here
@@ -41,4 +45,6 @@ export const CLIENT_GROUPS = {
   reauth: ["waysIn"],
   upload: ["upload.form", "ticket.priority", "units.bytes"],
   story: ["viewer"],
+  library: ["viewer", "library.preview"],
+  libraryAdd: ["library.add", "library.fields"],
 } as const;

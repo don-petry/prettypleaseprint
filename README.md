@@ -45,6 +45,12 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   links back to the model's page. Off by default, because it makes the server
   call somebody else's — see
   [Importing from a link](docs/deployment.md#importing-from-a-link).
+- **Or pick one from the library** — models an admin has already checked, with
+  designer, licence, dimensions and a link to where they came from. Anyone
+  signed in can search it, turn a model round in 3D and press **Request this**:
+  the usual form with the file already chosen, and a request that waits for a
+  yes like any other. Admins add a model from a file or from a ticket, and
+  retire it when it should no longer be asked for.
 - **Follow it on a board** — Requested → Accepted → Printing → Delivery, one
   step at a time, forwards only. Or Declined, with a reason. Marking it **Done**
   takes it off the board while keeping it in *My orders*, so the rail carries
@@ -447,7 +453,7 @@ has no outbound internet, set `HIBP_DISABLED=true` — and only then.
 | **[Translation](docs/i18n.md)** | how the catalogue works, adding a key, what the browser is sent, and adding a language |
 | **[Security audit](docs/security-audit.md)** | the OWASP Top 10 assessment, findings, and residual risk accepted |
 | **[Security policy](SECURITY.md)** | how to report a vulnerability |
-| **[Contributing](CONTRIBUTING.md)** | the thirteen suites are the contract; what a good change looks like |
+| **[Contributing](CONTRIBUTING.md)** | the fourteen suites are the contract; what a good change looks like |
 | **[Changelog](CHANGELOG.md)** | what changed in each release |
 
 ## Security
@@ -478,9 +484,9 @@ something, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. The thirteen verification suites in
+Issues and pull requests are welcome. The fourteen verification suites in
 `scripts/` are the contract — `verify:models`, `verify:auth`, `verify:sso`, `verify:upload`,
-`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:settings`, `verify:api`,
+`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:settings`, `verify:api`,
 `verify:passkey` and `probe:security`. All but `verify:models` run in CI against the built
 container image rather than a dev server. If a change makes one fail, that is the
 change talking.
