@@ -17,6 +17,18 @@ export type Actor = {
 };
 
 /**
+ * What `REQUEST_TOKEN` acts as (`src/lib/request-token.ts`): not a person.
+ *
+ * A type of its own, so that a rule which takes an `Actor` does not take this
+ * by accident. The few that do say so, and its role is neither of the two a
+ * person can have, so a check for an admin refuses it. The words in `email`
+ * are what the audit log shows under "Who", where a person's address goes; no
+ * account can have them, because they are not an address.
+ */
+export const REQUEST_TOKEN_ACTOR = { id: null, email: "request token", role: "token" } as const;
+export type RequestToken = typeof REQUEST_TOKEN_ACTOR;
+
+/**
  * The handoff's core rule:
  *
  *   Client -> only stories where uploaderId == self

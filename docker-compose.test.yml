@@ -23,6 +23,9 @@ services:
       # over .env.docker, so a real token is never sent to the stand-in.
       IMPORT_THINGIVERSE_BASE: http://thingiverse-stub:4030
       THINGIVERSE_TOKEN: stand-in-for-an-app-token
+      # Off unless a deployment sets it. `verify:helper` has the same value, and
+      # looks at an app without one by itself.
+      REQUEST_TOKEN: stand-in-for-a-request-token-0123456789
       # Pinned, so `verify:settings` covers a field the environment locks —
       # including a forged save of it being refused. MAIL_FROM stays a bare
       # address (.env.docker.example), so the owner's sender name is tested

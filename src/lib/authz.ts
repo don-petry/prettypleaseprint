@@ -168,8 +168,9 @@ export async function notify(opts: {
   /**
    * Who did it. Nobody is emailed about their own action — the owner moving
    * their own upload along, say. The Activity row is written as before.
+   * Null when it was no person (the request token).
    */
-  actorId: string;
+  actorId: string | null;
   storyId?: number;
   /** A feature request this is about, for the 'frr' track. */
   featureId?: number;
@@ -205,13 +206,16 @@ export async function notify(opts: {
  * `skipActor` leaves out the admin who did it, where the single-owner code
  * left out the owner acting on their own ticket; without it, the actor's
  * Activity row is written as before (and `notify` never mails them).
+ *
+ * `except` leaves out one more: an admin being told the same thing in words of
+ * their own.
  */
 export async function notifyAdmins(
   opts: Omit<Parameters<typeof notify>[0], "recipientId">,
-  { skipActor }: { skipActor: boolean },
+  { skipActor, except }: { skipActor: boolean; except?: string },
 ): Promise<void> {
   for (const { id } of await admins()) {
-    if (skipActor && id === opts.actorId) continue;
+    if ((skipActor && id === opts.actorId) || id === except) continue;
     await notify({ ...opts, recipientId: id });
   }
 }
@@ -226,7 +230,7 @@ export async function notifyAdmins(
  */
 async function emailNotification(opts: {
   recipientId: string;
-  actorId: string;
+  actorId: string | null;
   storyId?: number;
   featureId?: number;
   message: NotificationMessage;

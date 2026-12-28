@@ -187,6 +187,10 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: npm run verify:library
+      # The request token, which the test overlay sets: what the owner's script
+      # can do with it, and that it can do nothing else anywhere else.
+      - name: The request token, and what it cannot do
+        run: npm run verify:helper
       # The owner's settings page: the environment wins and locks its field
       # (this stack pins PASSKEY_RP_NAME, so that is the locked one; import
       # and the mail name go through the settings row), a save needs a fresh

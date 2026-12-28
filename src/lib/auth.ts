@@ -21,6 +21,7 @@ import { initialsFor } from "@/lib/tokens";
 import { FRESH_AUTH_SECONDS } from "@/lib/auth-rules";
 import { isBuildPhase } from "@/lib/runtime";
 import { enabledSources } from "@/lib/import-source";
+import { requestToken } from "@/lib/request-token";
 import { DEFAULT_PRODUCT_NAME, effectiveSettings } from "@/lib/settings";
 import {
   OIDC_PROVIDER_ID,
@@ -73,6 +74,8 @@ const isLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(
 // misspelt IMPORT_SOURCES throws by name on the first request instead of
 // quietly meaning "off" — see `enabledSources`.
 if (!isBuildPhase) enabledSources();
+// The same for a REQUEST_TOKEN too short to be a secret.
+if (!isBuildPhase) requestToken();
 
 /**
  * How people sign in here — see `src/lib/auth-methods.ts`.

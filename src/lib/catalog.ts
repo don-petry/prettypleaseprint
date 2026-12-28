@@ -12,6 +12,8 @@ export type CatalogColorChoice = {
 export type CatalogMaterialChoice = {
   id: string;
   name: string;
+  /** Marked by the owner; a resin ticket can show estimates. */
+  resin: boolean;
   colors: CatalogColorChoice[];
 };
 

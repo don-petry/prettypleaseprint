@@ -25,7 +25,7 @@ curl -s https://print.example/api/stories \
 
 ## Authentication
 
-There is **no public sign-up and no separate API key**. An account exists only
+There is **no public sign-up and no API key for an account**. One exists only
 where an invitation was accepted, and the API uses the same session as the
 browser. Two ways to carry it:
 
@@ -49,8 +49,10 @@ before you paste one into a script:
   unattended, sign in fresh rather than reusing the token from the browser you
   are sitting in, and sign out when the job is done.
 
-Nothing else is a way in. There is no `?token=` parameter, no basic auth, and
-no header that names a user.
+Nothing else is a way in to these endpoints. There is no `?token=` parameter,
+no basic auth, and no header that names a user. An instance can also have a
+[request token](#the-request-token), which opens a few endpoints of its own and
+none of these.
 
 ## What you can reach
 
@@ -150,6 +152,48 @@ curl -s https://print.example/api/library/7/request \
 
 An entry that has been retired since answers `409`.
 
+## The request token
+
+For a script of the owner's that finds models and asks for prints on people's
+behalf. It is not a session and not an account: it can put a model in the
+library and a request in somebody's queue, and an admin still has to say yes.
+Off unless the instance sets `REQUEST_TOKEN` — see
+[A token for your own script](deployment.md#a-token-for-your-own-script).
+Without it, everything below is `404`.
+
+Send it as **`X-Request-Token`**. It is not a bearer token, and it is `401`
+everywhere outside `/api/helper`; a session, an admin's included, is `401`
+inside.
+
+| | | |
+| --- | --- | --- |
+| `GET` | `/api/helper/people` | `{ people: [{ id, name, email }] }`: everybody whose access is not suspended. |
+| `GET` | `/api/helper/options` | `{ materials: [{ name, resin, colors: [{ name, hex, style, mode }] }], tips: [{ label, preferred }], buildVolume, resinEstimates: { time, cost } }`. `buildVolume` is `{ width, depth, height }` in millimetres, or null. With no tips on offer, any is accepted. |
+| `GET` | `/api/helper/library` | `{ models, nextCursor }`, as `/api/library`, current entries only. Takes `q`, `limit` and `before`. |
+| `GET` | `/api/helper/library/{id}` | One current entry, and the `sha256` of its file as it is stored now. |
+| `POST` | `/api/helper/library` | Add a file, with the multipart fields of `/api/library`: `file`, `title`, and optionally `designer`, `license`, `sourceUrl`. `201` with `{ model }`. |
+| `GET` | `/api/helper/requests?person={id}` | `{ requests, nextCursor }`: one person's tickets, newest first. Takes `limit` and `before`. |
+| `GET` | `/api/helper/requests/{id}` | One ticket. |
+| `POST` | `/api/helper/requests` | Open one: `personId`, `libraryId` and the fields of `/api/library/{id}/request`. `201` with `{ request }`. |
+
+A request is a ticket as `/api/stories` gives it, with `person: { id, name,
+email }` for whose it is. An unknown person and a suspended one are both `404`,
+a retired entry is `409`, and the rest is refused as it is for anybody.
+
+```bash
+curl -s https://print.example/api/helper/library \
+  -H "x-request-token: $REQUEST_TOKEN" \
+  -F file=@clip.stl -F title='Cable clip' -F license='CC BY 4.0'
+curl -s https://print.example/api/helper/requests \
+  -H "x-request-token: $REQUEST_TOKEN" -H 'content-type: application/json' \
+  -d '{"personId":"…","libraryId":7,"material":"PETG","colorName":"Slate","quantity":1,"tip":"A beer"}'
+```
+
+There is no endpoint here to approve, move, decline, flag, withdraw, comment,
+retire, edit, invite or download. The audit trail names the token, and who the
+request was for; the admins are told it was added for that person, and the
+person is told it was requested for them.
+
 ## Errors
 
 One shape, everywhere, and the message is written for a person:
@@ -161,7 +205,7 @@ One shape, everywhere, and the message is written for a person:
 | | |
 | --- | --- |
 | `400` | The request did not parse, or a field failed validation. |
-| `401` | No session, or the account has been suspended. |
+| `401` | No session, or the account has been suspended. Under `/api/helper`, no request token or the wrong one. |
 | `403` | Authenticated, but not allowed — or a foreign `Origin` on a write. |
 | `404` | No such thing, **or** not one you may see. |
 | `409` | Real, yours, and not in a state where that makes sense. |
@@ -230,8 +274,10 @@ npx @openapitools/openapi-generator-cli generate -i openapi.json -g typescript-f
 - **No webhooks.** Nothing calls *you*. If you want to know when a ticket moves,
   poll `/api/notifications`.
 - **No bulk endpoints.** Five people and one printer; a loop is fine.
-- **No API keys, scopes or service accounts.** Every call is made *as* a
-  person, and the audit trail names them. That is the property worth keeping.
+- **No API keys, scopes or service accounts**, beyond the one
+  [request token](#the-request-token). Every other call is made *as* a person,
+  and the audit trail names them. That is the property worth keeping, which is
+  why the token has a name of its own there rather than borrowing somebody's.
 - **No CORS headers.** The API is same-origin, and a bearer token from another
   origin cannot get past the preflight. Fetching it from a page you host
   elsewhere is not a supported thing to do.

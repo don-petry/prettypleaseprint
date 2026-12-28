@@ -1,5 +1,6 @@
 import "server-only";
 import { NextResponse } from "next/server";
+import type { z } from "zod";
 
 import { currentUser } from "@/lib/authz";
 import { storedSize } from "@/lib/build-volume";
@@ -8,6 +9,7 @@ import { resinEstimate, type ResinSettings } from "@/lib/resin";
 import { effectiveSettings, resinSettings } from "@/lib/settings";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
 import type { LibraryRow } from "@/lib/library";
+import { REQUEST_TOKEN_HEADER, isRequestToken, requestToken } from "@/lib/request-token";
 import { trustedSourceLink } from "@/lib/import-source";
 import type { Prisma } from "@prisma/client";
 
@@ -117,17 +119,55 @@ export function withActor<P = Record<string, string>>(
       return fail(403, "Only the printer owner can do that.");
     }
 
-    try {
-      // Optional at runtime even though the type is not: a route with no
-      // dynamic segment is called with nothing to unwrap.
-      const params = ((await context?.params) ?? {}) as P;
-      return await handler(request, actor, params);
-    } catch (error) {
-      if (error instanceof StoryProblem) return fail(error.status, error.message);
-      console.error(`[api] ${request.method} ${new URL(request.url).pathname}`, error);
-      return fail(500, "Something went wrong at our end.");
-    }
+    return answer(request, context, (params) => handler(request, actor, params));
   };
+}
+
+/** The handler's own answer, or its refusal as one. Shared by both wrappers. */
+async function answer<P>(
+  request: Request,
+  context: Context<P>,
+  handle: (params: P) => Promise<Response> | Response,
+): Promise<Response> {
+  try {
+    // Optional at runtime even though the type is not: a route with no
+    // dynamic segment is called with nothing to unwrap.
+    return await handle(((await context?.params) ?? {}) as P);
+  } catch (error) {
+    if (error instanceof StoryProblem) return fail(error.status, error.message);
+    console.error(`[api] ${request.method} ${new URL(request.url).pathname}`, error);
+    return fail(500, "Something went wrong at our end.");
+  }
+}
+
+/**
+ * `withActor` for the routes under `/api/helper`, which take the request token
+ * and nothing else. A session is worth nothing here, an admin's included, and
+ * the handler is given no actor: there is nobody.
+ *
+ * With no token configured the answer is 404 to everybody, before anything
+ * else is looked at, as it is on an instance that never heard of this.
+ */
+export function withRequestToken<P = Record<string, string>>(
+  handler: (request: Request, params: P) => Promise<Response> | Response,
+) {
+  return async (request: Request, context: Context<P>): Promise<Response> => {
+    const token = requestToken();
+    if (token === null) return fail(404, "Not found.");
+    if (crossOrigin(request)) return fail(403, "Cross-origin writes are refused.");
+    if (!isRequestToken(token, request.headers.get(REQUEST_TOKEN_HEADER))) {
+      return fail(401, "This needs the request token.");
+    }
+    return answer(request, context, (params) => handler(request, params));
+  };
+}
+
+/** Query parameters held to a schema, or a 400 that names the one at fault. */
+export function queryOr400<T>(request: Request, schema: z.ZodType<T>): T {
+  const parsed = schema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  throw new StoryProblem(400, `${issue?.path.join(".") || "query"}: ${issue?.message ?? "not a valid filter."}`);
 }
 
 /**

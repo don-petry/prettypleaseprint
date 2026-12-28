@@ -1,7 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
-import type { Actor } from "@/lib/scope";
+import type { Actor, RequestToken } from "@/lib/scope";
 import { clientIpFrom, ipSource } from "@/lib/client-ip";
 
 /**
@@ -85,7 +85,7 @@ function clientIp(h: Headers): string | null {
 
 type RecordInput = {
   action: AuditAction;
-  actor?: Actor | { id: string; email: string } | null;
+  actor?: Actor | RequestToken | { id: string; email: string } | null;
   subject?: string | null;
   detail?: Record<string, unknown> | null;
 };

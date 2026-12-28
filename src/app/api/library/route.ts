@@ -5,13 +5,10 @@ import {
   LIBRARY_LIMIT_DEFAULT,
   LIBRARY_LIMIT_MAX,
   addStoryToLibrary,
-  addUploadToLibrary,
   listLibrary,
 } from "@/lib/library";
-import { MAX_BYTES, REJECTION_COPY } from "@/lib/models";
+import { addFormToLibrary, isMultipart } from "@/lib/library-upload";
 import { StoryProblem, storyIdOr400 } from "@/lib/stories";
-import { MAX_REQUEST_BYTES } from "@/lib/upload-limits";
-import { BUSY_COPY, acquireSlot, releaseSlot } from "@/lib/upload-slots";
 
 /**
  * The library: what is in it, for anyone signed in, and adding to it, for the
@@ -58,42 +55,13 @@ export const GET = withActor(async (request, actor) => {
  */
 export const POST = withActor(
   async (request, actor) => {
-    if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
+    if (!isMultipart(request)) {
       const body = await jsonBody(request);
       const entry = await addStoryToLibrary(actor, storyIdOr400(body.storyId), body);
       return ok({ model: libraryResource(entry) }, 201);
     }
 
-    if (Number(request.headers.get("content-length") ?? 0) > MAX_REQUEST_BYTES) {
-      throw new StoryProblem(413, REJECTION_COPY.too_large);
-    }
-    // Before the body is read, as the upload route does and for its reason.
-    if (!(await acquireSlot())) throw new StoryProblem(503, BUSY_COPY);
-    try {
-      let form: FormData;
-      try {
-        form = await request.formData();
-      } catch {
-        throw new StoryProblem(400, "That upload did not arrive intact. Try again.");
-      }
-      const file = form.get("file");
-      if (!(file instanceof File)) throw new StoryProblem(400, "No file was attached.");
-      if (file.size > MAX_BYTES) throw new StoryProblem(413, REJECTION_COPY.too_large);
-      const entry = await addUploadToLibrary(
-        actor,
-        {
-          title: form.get("title"),
-          designer: form.get("designer"),
-          license: form.get("license"),
-          sourceUrl: form.get("sourceUrl"),
-        },
-        file.name,
-        new Uint8Array(await file.arrayBuffer()),
-      );
-      return ok({ model: libraryResource(entry) }, 201);
-    } finally {
-      releaseSlot();
-    }
+    return ok({ model: libraryResource(await addFormToLibrary(actor, request)) }, 201);
   },
   { admin: true },
 );
