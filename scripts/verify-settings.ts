@@ -832,10 +832,17 @@ async function main() {
     page = await settingsPage(owner);
     await Promise.all(["One", "Two", "Three"].map((name) => owner.save(page, { [racer]: name })));
     const rows = (await changedRows()).slice(start);
-    const chain = rows.map((r) => changesOf(r)?.[racer]);
-    const unbroken = chain.length === 3 && chain[0]?.from === "Start" &&
-      chain.every((c, i) => i === 0 || c?.from === chain[i - 1]?.to);
-    check("each one's 'before' is the previous one's 'after'", unbroken, JSON.stringify(chain));
+    // Followed from value to value: rows written this close together do not
+    // reliably sort by time into the order they were written in.
+    const left = rows.map((r) => changesOf(r)?.[racer]);
+    const chain: typeof left = [];
+    for (let at: unknown = "Start"; ; at = chain.at(-1)?.to) {
+      const next = left.findIndex((c) => c?.from === at);
+      if (next < 0) break;
+      chain.push(...left.splice(next, 1));
+    }
+    const unbroken = rows.length === 3 && chain.length === 3;
+    check("each one's 'before' is the previous one's 'after'", unbroken, JSON.stringify({ chain, left }));
     check("and the last one written is the one in force", (await row())?.[racer] === chain.at(-1)?.to);
     await owner.save(await settingsPage(owner), { [racer]: "" });
   } else {
