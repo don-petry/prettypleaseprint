@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/authz";
 import { storedSize } from "@/lib/build-volume";
 import { storyRef, type Actor } from "@/lib/scope";
+import { resinEstimate, type ResinSettings } from "@/lib/resin";
+import { effectiveSettings, resinSettings } from "@/lib/settings";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
 import type { LibraryRow } from "@/lib/library";
 import { trustedSourceLink } from "@/lib/import-source";
@@ -168,8 +170,21 @@ export async function jsonBody(request: Request): Promise<Record<string, unknown
  *
  * `file.url` is the download route, not a signed storage URL. The bytes are
  * proxied through the app on purpose — see `src/app/api/models/[id]/route.ts`.
+ *
+ * `estimate` is worked out from the owner's settings as they are now, which is
+ * why this reads them.
  */
-export function storyResource(story: StoryRow) {
+export async function storyResource(story: StoryRow) {
+  return describeStory(story, resinSettings(await effectiveSettings()));
+}
+
+/** Many of them, on one reading of the settings. */
+export async function storyResources(stories: StoryRow[]) {
+  const resin = resinSettings(await effectiveSettings());
+  return stories.map((story) => describeStory(story, resin));
+}
+
+function describeStory(story: StoryRow, resin: ResinSettings) {
   return {
     id: story.id,
     ref: storyRef(story.id),
@@ -196,8 +211,10 @@ export function storyResource(story: StoryRow) {
       mimeType: story.mimeType,
       dims: story.dims,
       sizeMm: storedSize(story),
+      volumeMm3: story.volumeMm3,
       url: `/api/models/${story.id}`,
     },
+    estimate: resinEstimate(story, resin),
     // Where the model was imported from, or null for an upload. Passed through
     // `trustedSourceLink` rather than emitted raw: it is a link somebody will
     // follow, so it leaves only if it is one this app could have written.

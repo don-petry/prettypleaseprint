@@ -39,13 +39,14 @@ export async function knownMaterialNames(): Promise<string[]> {
 }
 
 /** Authoritative lookup used at submission time, not the browser's copy. */
-export function availableSelection(material: string, colorName: string) {
-  return db.catalogColor.findFirst({
+export async function availableSelection(material: string, colorName: string) {
+  const found = await db.catalogColor.findFirst({
     where: {
       active: true,
       name: colorName,
       material: { active: true, name: material },
     },
-    select: { hex: true, style: true, mode: true },
+    select: { hex: true, style: true, mode: true, material: { select: { resin: true } } },
   });
+  return found && { hex: found.hex, style: found.style, mode: found.mode, resin: found.material.resin };
 }

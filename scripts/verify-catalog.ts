@@ -206,6 +206,20 @@ async function main() {
   check("whatever needs no colour input", colors[2]?.mode === "whatever" && colors[2]?.style === RAINBOW);
   check("whatever is independent of its label", colors[2]?.name === "Surprise me");
 
+  section("which materials are resin");
+  const isResin = async () => (await db.catalogMaterial.findUnique({ where: { id: asa!.id } }))?.resin;
+  const resinForm = () => findForm(page, [`value="${asa!.id}"`, 'name="resin"']);
+  page = await (await owner.go(`${APP}/admin/catalog`)).text();
+  check("a new material is not", (await isResin()) === false);
+  const forgedResin = await client.submit(`${APP}/admin/catalog`, page, resinForm(), {});
+  check("a client cannot mark one", forgedResin.status === 404 && (await isResin()) === false, `status ${forgedResin.status}`);
+  await owner.submit(`${APP}/admin/catalog`, page, resinForm(), {});
+  check("the owner can", (await isResin()) === true);
+  await owner.submit(`${APP}/admin/catalog`, page, resinForm(), {});
+  check("pressing it twice from the same page does not undo it, and is audited once",
+        (await isResin()) === true &&
+        await db.auditEvent.count({ where: { action: "catalog.material_updated", subject: "ASA" } }) === 1);
+
   section("rename, ordering and availability");
   const surprise = colors[2]!;
   page = await (await owner.go(`${APP}/admin/catalog`)).text();
@@ -237,6 +251,11 @@ async function main() {
 
   const story = await db.story.findFirst({ where: { title: "Catalog test" }, orderBy: { id: "desc" } });
   check("the ticket snapshots the swatch mode", story?.colorMode === "gradient");
+  check("and that its material is resin", story?.resin === true);
+  page = await (await owner.go(`${APP}/admin/catalog`)).text();
+  await owner.submit(`${APP}/admin/catalog`, page, resinForm(), {});
+  check("which a later change to the material leaves alone",
+        (await isResin()) === false && (await db.story.findUnique({ where: { id: story!.id } }))?.resin === true);
   section("the catalogue over the API");
   const anonymous = await fetch(`${APP}/api/catalog`);
   check("it needs a session", anonymous.status === 401, `status ${anonymous.status}`);

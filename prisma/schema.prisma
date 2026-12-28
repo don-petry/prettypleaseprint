@@ -313,6 +313,9 @@ model Story {
   /// Snapshots the catalog label at submission time. Catalog entries may be
   /// renamed or disabled later without rewriting an old order.
   material  String   @default("PETG")
+  /// Whether that material was marked as resin at the time. A snapshot too: it
+  /// decides whether the ticket shows an estimate (src/lib/resin.ts).
+  resin     Boolean  @default(false)
   colorName String
   colorHex  String
   /// CSS swatch snapshot. Gradients render here while colorHex remains the
@@ -354,10 +357,11 @@ model Story {
 
   // --- measured from the mesh at upload time, display only ---
   //
-  // There is deliberately no `estimate` column. A print time derived from the
+  // There is deliberately no `estimate` column. For filament, a print time derived from the
   // bounding box is a guess dressed as a measurement, and the handoff's
   // definition of done rules out claiming to know what the printer will do.
-  // A real slicer integration would add one back — see src/lib/models.ts.
+  // A real slicer integration would add one back — see src/lib/models.ts. For
+  // resin there is an estimate, worked out on reading and not stored.
   dims String?
   /// The same box in millimetres, to a tenth, as numbers: x is the width, y the
   /// depth, z the height, as the file lies. All three or none — null on tickets
@@ -366,6 +370,10 @@ model Story {
   sizeX Float?
   sizeY Float?
   sizeZ Float?
+  /// What the mesh encloses, in cubic millimetres. Null when that is not known:
+  /// an open mesh, overlapping parts, one too large to check, or a ticket from
+  /// before this was measured. Never zero. See src/lib/mesh-volume.ts.
+  volumeMm3 Float?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -418,6 +426,8 @@ model CatalogMaterial {
   id        String   @id @default(cuid())
   name      String   @unique
   active    Boolean  @default(true)
+  /// Set by the owner, and never guessed from the name.
+  resin     Boolean  @default(false)
   sortOrder Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -588,6 +598,9 @@ model Benefit {
 ///
 /// `buildVolume` is width, depth, height in millimetres, or empty for "not
 /// set", in which case no model is checked against it.
+///
+/// `resinTiming` and `resinCost` hold the text RESIN_TIMING and RESIN_COST
+/// would (src/lib/resin.ts), or NULL for "not set": no estimate is shown.
 model InstanceSettings {
   id            String   @id @default("instance")
   passkeyRpName String?
@@ -597,6 +610,8 @@ model InstanceSettings {
   defaultTheme  String?
   defaultSlicer String?
   buildVolume   Float[]  @default([])
+  resinTiming   String?
+  resinCost     String?
   updatedAt     DateTime @updatedAt
 
   @@map("instanceSettings")

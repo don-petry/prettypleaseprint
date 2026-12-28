@@ -46,6 +46,18 @@ Notable changes. Every entry names a released version; deployments pin
   API has it at `/api/library`, and `npm run migrate:storage` checks the
   library's files too. One migration, which only adds a table; nothing to set.
 
+- **A rough time and cost for resin prints.** The owner marks a material as
+  resin on the Materials page and gives the figures under **Settings**, or
+  `RESIN_TIMING` and `RESIN_COST` pin them. A ticket in that material then
+  shows both to the requester and the owner, each saying what it assumes, and
+  the API has them as `estimate`. The time comes from the model's height and is
+  for one plate, however many copies. The cost comes from what the mesh
+  encloses, now measured on upload and in the API as `file.volumeMm3`; a model
+  that is open, made of overlapping parts or over two million triangles has no
+  volume and shows no cost. Other materials show nothing, for the reason they
+  never did, and with nothing set nothing changes. One additive migration; the
+  previous image runs on top of it. See
+  [Estimates for resin](docs/deployment.md#estimates-for-resin).
 - **A request can start from a Thingiverse link**, as it can from a Printables
   one: paste the address of a model's page, pick one of its `.stl` or `.3mf`
   files, and the server fetches it. Off until you add `thingiverse` to

@@ -19,6 +19,15 @@ import {
   MAX_UPLOAD_BYTES,
   formatBytes,
 } from "@/lib/upload-limits";
+import {
+  MAX_SHELLS,
+  MAX_VOLUME_TRIANGLES,
+  enclosedVolume,
+  findShells,
+  type Placed,
+  type Shells,
+  type Soup,
+} from "@/lib/mesh-volume";
 
 /** Re-exported so existing callers keep one import to reach for. */
 export { ACCEPTED_EXTENSIONS, formatBytes };
@@ -51,6 +60,12 @@ export type Measured = {
   size: { x: number; y: number; z: number };
   /** "78 × 40 × 22 mm" */
   dims: string;
+  /**
+   * What the mesh encloses, in mm³, or `null` when that is not known: it is
+   * open, wound inconsistently, made of overlapping parts, or too large to
+   * check. Never a guess — see src/lib/mesh-volume.ts.
+   */
+  volumeMm3: number | null;
 };
 
 export type Inspection =
@@ -102,6 +117,19 @@ export function extensionOf(filename: string): string {
 // Parsing
 // ---------------------------------------------------------------------------
 
+/**
+ * What a parse pass yields. The volume is a function because it is optional
+ * and costs memory: it runs only once the file has been accepted, and if it
+ * fails the volume is unknown and the upload is unaffected.
+ */
+type Mesh = { box: Box; triangles: number; volume: () => number | null };
+
+/** One mesh, standing where its coordinates say, in millimetres. */
+function soupVolume(soup: Soup): number | null {
+  const shells = findShells(soup);
+  return shells && enclosedVolume([{ soup, shells }]);
+}
+
 type Box = { min: [number, number, number]; max: [number, number, number] };
 
 const emptyBox = (): Box => ({
@@ -118,7 +146,7 @@ function expand(box: Box, x: number, y: number, z: number) {
   }
 }
 
-function measureBinaryStl(bytes: Uint8Array): { box: Box; triangles: number } {
+function measureBinaryStl(bytes: Uint8Array): Mesh {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const triangles = view.getUint32(80, true);
   const box = emptyBox();
@@ -136,10 +164,21 @@ function measureBinaryStl(bytes: Uint8Array): { box: Box; triangles: number } {
     }
     offset += 50;
   }
-  return { box, triangles };
+  // Read out of the file's own bytes each time, so the volume needs no copy.
+  const read: Soup["read"] = (t, out) => {
+    const base = 84 + t * 50 + 12;
+    for (let i = 0; i < 9; i++) out[i] = view.getFloat32(base + i * 4, true);
+  };
+  return { box, triangles, volume: () => soupVolume({ triangles, read }) };
 }
 
-function measureAsciiStl(bytes: Uint8Array): { box: Box; triangles: number } {
+const countOf = (text: string, re: RegExp): number => {
+  let n = 0;
+  while (re.exec(text) !== null) n++;
+  return n;
+};
+
+function measureAsciiStl(bytes: Uint8Array): Mesh {
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   const box = emptyBox();
   let vertices = 0;
@@ -149,7 +188,29 @@ function measureAsciiStl(bytes: Uint8Array): { box: Box; triangles: number } {
     expand(box, parseFloat(m[1]!), parseFloat(m[2]!), parseFloat(m[3]!));
     vertices++;
   }
-  return { box, triangles: Math.floor(vertices / 3) };
+  const triangles = Math.floor(vertices / 3);
+
+  const volume = () => {
+    if (triangles > MAX_VOLUME_TRIANGLES) return null;
+    // Three vertices to every loop, and every one of them a number. A vertex
+    // the pattern above passed over ("nan") would shift all that follow it
+    // into the wrong triangles.
+    if (vertices !== countOf(text, /\bvertex\b/g) || vertices !== 3 * countOf(text, /\bendloop\b/g)) return null;
+    const corners = new Float32Array(vertices * 3);
+    let at = 0;
+    let v: RegExpExecArray | null;
+    re.lastIndex = 0;
+    while ((v = re.exec(text)) !== null) {
+      for (let i = 1; i <= 3; i++) corners[at++] = parseFloat(v[i]!);
+    }
+    return soupVolume({
+      triangles,
+      read: (t, out) => {
+        for (let i = 0; i < 9; i++) out[i] = corners[t * 9 + i]!;
+      },
+    });
+  };
+  return { box, triangles, volume };
 }
 
 /** 3MF declares its unit on the <model> element; everything becomes mm. */
@@ -189,6 +250,10 @@ function parseTransform(s: string | undefined): Mat {
   return [a!, b!, c!, 0, d!, e!, f!, 0, g!, h!, i!, 0, j!, k!, l!, 1];
 }
 
+/** Whether `parseTransform` read what was written, rather than falling back. */
+const isTransform = (s: string | undefined): boolean =>
+  s === undefined || (s.trim().split(/\s+/).length === 12 && s.trim().split(/\s+/).every((v) => Number.isFinite(Number(v))));
+
 /** Child-then-parent for row vectors: the point p·A·B, i.e. standard A·B. */
 function matMul(a: Mat, b: Mat): Mat {
   const out = new Array(16).fill(0) as Mat;
@@ -205,6 +270,8 @@ function matMul(a: Mat, b: Mat): Mat {
 type Obj3mf = {
   /** Flat x,y,z triples in the part's local space. */
   verts: number[];
+  /** Three vertex numbers a triangle. */
+  tris: Int32Array;
   components: { objectid: string; path: string | null; tf: Mat }[];
 };
 
@@ -213,7 +280,18 @@ type Part3mf = {
   unitScale: number;
   objects: Map<string, Obj3mf>;
   buildItems: { objectid: string; tf: Mat }[];
+  /**
+   * False when something here was skipped, defaulted or is not a plain mesh.
+   * Good enough for a box and for accepting the file; not for a volume.
+   */
+  exact: boolean;
 };
+
+/**
+ * Geometry from the 3MF extensions that a mesh's triangles do not account
+ * for: struts, shapes cut out of or merged with others, carved surfaces.
+ */
+const BEYOND_THE_MESH = /<(?:[\w-]+:)?(?:beamlattice|booleanshape|levelset|displacementmesh)\b/i;
 
 const attr = (tag: string, name: string): string | undefined =>
   new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i").exec(tag)?.[1];
@@ -221,9 +299,10 @@ const attr = (tag: string, name: string): string | undefined =>
 /** Zip member names have no leading slash; a 3MF `p:path` usually does. */
 const normalizePart = (p: string): string => p.replace(/^\/+/, "").toLowerCase();
 
-function parsePart(xml: string): Part3mf {
+function parsePart(xml: string, withTriangles: boolean): Part3mf {
   const unit = /<model[^>]*\bunit\s*=\s*"([^"]+)"/i.exec(xml)?.[1]?.toLowerCase();
   const unitScale = UNIT_TO_MM[unit ?? "millimeter"] ?? 1;
+  let exact = Object.hasOwn(UNIT_TO_MM, unit ?? "millimeter") && !BEYOND_THE_MESH.test(xml);
 
   const objects = new Map<string, Obj3mf>();
   // Objects do not nest, so a non-greedy body match is safe. Self-closing
@@ -234,6 +313,10 @@ function parsePart(xml: string): Part3mf {
     const id = attr(om[1]!, "id");
     if (id === undefined) continue;
     const body = om[2]!;
+    // "support", "surface" and "other" are not printed as the solid they
+    // enclose. `solidsupport` is.
+    const type = attr(om[1]!, "type")?.toLowerCase() ?? "model";
+    if (type !== "model" && type !== "solidsupport") exact = false;
 
     const verts: number[] = [];
     const vertexTag = /<vertex\b[^>]*\/?>/g;
@@ -244,8 +327,29 @@ function parsePart(xml: string): Part3mf {
       const x = /\bx\s*=\s*"(-?[\d.eE+-]+)"/.exec(s)?.[1];
       const y = /\by\s*=\s*"(-?[\d.eE+-]+)"/.exec(s)?.[1];
       const z = /\bz\s*=\s*"(-?[\d.eE+-]+)"/.exec(s)?.[1];
-      if (x === undefined || y === undefined || z === undefined) continue;
+      if (x === undefined || y === undefined || z === undefined) {
+        // Triangles count vertices, so one left out renumbers the rest.
+        exact = false;
+        continue;
+      }
       verts.push(parseFloat(x), parseFloat(y), parseFloat(z));
+    }
+
+    // Counted first, so that they go straight into an array of the right size.
+    const wanted = withTriangles ? countOf(body, /<triangle\b/g) : 0;
+    const tris = new Int32Array(wanted * 3);
+    if (wanted > 0) {
+      const triangleTag = /<triangle\b[^>]*\/?>/g;
+      let at = 0;
+      let tt: RegExpExecArray | null;
+      while ((tt = triangleTag.exec(body)) !== null) {
+        for (const name of [/\bv1\s*=\s*"(\d+)"/, /\bv2\s*=\s*"(\d+)"/, /\bv3\s*=\s*"(\d+)"/]) {
+          const index = Number(name.exec(tt[0])?.[1] ?? NaN);
+          if (!(index * 3 < verts.length)) exact = false;
+          else tris[at] = index;
+          at++;
+        }
+      }
     }
 
     const components: Obj3mf["components"] = [];
@@ -256,10 +360,13 @@ function parsePart(xml: string): Part3mf {
       if (objectid === undefined) continue;
       // The path attribute is namespaced (`p:path`); match it prefix-agnostically.
       const path = /\b[\w]*:?path\s*=\s*"([^"]+)"/i.exec(ct[0])?.[1] ?? null;
-      components.push({ objectid, path, tf: parseTransform(attr(ct[0], "transform")) });
+      const transform = attr(ct[0], "transform");
+      if (!isTransform(transform)) exact = false;
+      components.push({ objectid, path, tf: parseTransform(transform) });
     }
 
-    objects.set(id, { verts, components });
+    if (objects.has(id)) exact = false;
+    objects.set(id, { verts, tris, components });
   }
 
   const buildItems: Part3mf["buildItems"] = [];
@@ -269,13 +376,16 @@ function parsePart(xml: string): Part3mf {
   while ((it = itemTag.exec(buildBlock)) !== null) {
     const objectid = attr(it[0], "objectid");
     if (objectid === undefined) continue;
-    buildItems.push({ objectid, tf: parseTransform(attr(it[0], "transform")) });
+    const transform = attr(it[0], "transform");
+    // `printable="0"` is how PrusaSlicer leaves an object off the plate.
+    if (!isTransform(transform) || attr(it[0], "printable") === "0") exact = false;
+    buildItems.push({ objectid, tf: parseTransform(transform) });
   }
 
-  return { unitScale, objects, buildItems };
+  return { unitScale, objects, buildItems, exact };
 }
 
-function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
+function measure3mf(bytes: Uint8Array): Mesh | null {
   let files: Record<string, Uint8Array>;
   try {
     let inflated = 0;
@@ -307,23 +417,32 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
   for (const name of Object.keys(files)) {
     if (!/\.model$/i.test(name)) continue;
     const xml = new TextDecoder("utf-8", { fatal: false }).decode(files[name]!);
-    parts.set(name.toLowerCase(), parsePart(xml));
-    triangles += (xml.match(/<triangle\b/g) ?? []).length;
+    triangles += countOf(xml, /<triangle\b/g);
+    parts.set(name.toLowerCase(), parsePart(xml, triangles <= MAX_VOLUME_TRIANGLES));
   }
   if (parts.size === 0) return null;
 
   const box = emptyBox();
   let placed = 0;
 
+  // Every mesh the walk places, for the volume; `null` once it is known that
+  // there will not be one. Bounded: components can place one mesh many times.
+  let meshes: { obj: Obj3mf; matrix: Mat; scale: number }[] | null = [];
+  let meshTriangles = 0;
+  const units = new Set([...parts.values()].map((part) => part.unitScale));
+  if (triangles > MAX_VOLUME_TRIANGLES || units.size > 1 || [...parts.values()].some((part) => !part.exact)) meshes = null;
+
   // Walk from each build item down through components, composing transforms and
   // expanding the box with every mesh vertex in its final placed position. A
   // visited set (keyed by part+object at a given depth) plus a depth cap guards
   // against a malformed file whose components reference each other in a cycle.
   const walk = (partKey: string, objectId: string, m: Mat, depth: number) => {
-    if (depth > 50) return;
-    const part = parts.get(partKey);
+    const part = depth > 50 ? undefined : parts.get(partKey);
     const obj = part?.objects.get(objectId);
-    if (!part || !obj) return;
+    if (!part || !obj) {
+      meshes = null; // something is meant to be here that was not measured
+      return;
+    }
 
     const s = part.unitScale;
     for (let i = 0; i + 2 < obj.verts.length; i += 3) {
@@ -335,6 +454,11 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
         (x * m[2]! + y * m[6]! + z * m[10]! + m[14]!) * s,
       );
       placed++;
+    }
+    if (meshes && obj.verts.length + obj.tris.length > 0) {
+      meshTriangles += obj.tris.length / 3;
+      if (obj.tris.length === 0 || meshTriangles > MAX_VOLUME_TRIANGLES || meshes.length >= MAX_SHELLS) meshes = null;
+      else meshes.push({ obj, matrix: m, scale: s });
     }
     for (const c of obj.components) {
       const childKey = c.path ? normalizePart(c.path) : partKey;
@@ -361,6 +485,7 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
   // union of every vertex so a printable file is still accepted, only with a
   // looser box. Acceptance must never regress on account of the maths above.
   if (placed === 0) {
+    meshes = null;
     for (const part of parts.values()) {
       for (const obj of part.objects.values()) {
         for (let i = 0; i + 2 < obj.verts.length; i += 3) {
@@ -371,7 +496,34 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
     }
   }
 
-  return placed > 0 ? { box, triangles } : null;
+  const volume = () => {
+    if (!meshes) return null;
+    const checked = new Map<Obj3mf, { soup: Soup; shells: Shells }>();
+    const all: Placed[] = [];
+    for (const { obj, matrix, scale } of meshes) {
+      let mesh = checked.get(obj);
+      if (!mesh) {
+        const { verts, tris } = obj;
+        const soup: Soup = {
+          triangles: tris.length / 3,
+          read: (t, out) => {
+            for (let c = 0; c < 3; c++) {
+              const at = tris[t * 3 + c]! * 3;
+              out[c * 3] = verts[at]!;
+              out[c * 3 + 1] = verts[at + 1]!;
+              out[c * 3 + 2] = verts[at + 2]!;
+            }
+          },
+        };
+        const shells = findShells(soup);
+        if (!shells) return null;
+        checked.set(obj, (mesh = { soup, shells }));
+      }
+      all.push({ ...mesh, matrix, scale });
+    }
+    return enclosedVolume(all);
+  };
+  return placed > 0 ? { box, triangles, volume } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +531,7 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
 // ---------------------------------------------------------------------------
 
 /*
- * There is deliberately no print-time estimate here.
+ * There is deliberately no print-time estimate here, for filament.
  *
  * A figure derived from the bounding box is a guess dressed as a measurement:
  * it cannot know infill, layer height, wall count or the printer's speeds,
@@ -394,6 +546,10 @@ function measure3mf(bytes: Uint8Array): { box: Box; triangles: number } | null {
  * (in a background job — slicing takes seconds) and read
  * `; estimated printing time` out of the G-code. That number is worth
  * showing; this one was not.
+ *
+ * Resin is the exception, and is not worked out here: a masked resin printer
+ * cures a layer at a time whatever is in it, so height and the owner's own
+ * settings are enough. See src/lib/resin.ts.
  */
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -416,7 +572,7 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
   }
 
   let format: ModelFormat;
-  let measured: { box: Box; triangles: number } | null;
+  let measured: Mesh | null;
 
   try {
     if (isBinaryStl(bytes)) {
@@ -455,8 +611,17 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
     z: round(measured.box.max[2]! - measured.box.min[2]!),
   };
 
+  let volumeMm3: number | null = null;
+  try {
+    volumeMm3 = measured.volume();
+  } catch (error) {
+    // Out of memory for the tables, most likely. The file is still good.
+    console.error("[models] the volume could not be measured", error);
+  }
+
   return {
     ok: true,
+    volumeMm3,
     format,
     triangles: measured.triangles,
     size,

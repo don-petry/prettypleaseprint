@@ -48,7 +48,7 @@ export const POST = withActor(async (request, actor) => {
       source: fetched.listing.source,
       url: fetched.listing.model.url,
     });
-    return ok({ story: storyResource(await getStory(actor, opened.id)) }, 201);
+    return ok({ story: await storyResource(await getStory(actor, opened.id)) }, 201);
   } finally {
     releaseSlot();
   }

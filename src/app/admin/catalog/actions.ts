@@ -90,6 +90,33 @@ export async function toggleMaterialAction(formData: FormData): Promise<void> {
   back("toast", `${material.name} is now ${updated.active ? "available" : "unavailable"}.`);
 }
 
+/**
+ * Say whether a material is resin, which is what decides whether its tickets
+ * show an estimate. The form says which it should become, rather than "the
+ * other one", so pressing twice does not undo it. Tickets already open keep
+ * what they were opened with, like everything else copied from the catalogue.
+ */
+export async function setMaterialResinAction(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const id = String(formData.get("id") ?? "");
+  const resin = formData.get("resin") === "yes";
+  const material = await db.catalogMaterial.findUnique({ where: { id }, select: { name: true, resin: true } });
+  if (!material) back("error", "That material no longer exists.");
+  if (material.resin !== resin) {
+    await db.catalogMaterial.update({ where: { id }, data: { resin } });
+    await record({
+      action: "catalog.material_updated",
+      actor: admin,
+      subject: material.name,
+      detail: { resin },
+    });
+  }
+  revalidatePath("/admin/catalog");
+  back("toast", resin
+    ? `${material.name} is marked as resin. New tickets for it show rough estimates, once the figures are in Settings.`
+    : `${material.name} is not marked as resin. New tickets for it show no estimates.`);
+}
+
 export async function editMaterialAction(formData: FormData): Promise<void> {
   const admin = await requireAdmin();
   const id = String(formData.get("id") ?? "");

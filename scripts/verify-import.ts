@@ -395,6 +395,7 @@ async function main() {
   check("and kept as numbers, as an upload's are",
         story?.sizeX === 40 && story?.sizeY === 20 && story?.sizeZ === 10 && payload.story?.file?.sizeMm?.x === 40,
         JSON.stringify([story?.sizeX, story?.sizeY, story?.sizeZ, payload.story?.file?.sizeMm]));
+  check("what it encloses was measured too", story?.volumeMm3 === 8000, `${story?.volumeMm3}`);
   check("the wish was stored as an upload's would be",
         story?.material === "PETG" && story?.colorName === "Slate" && story?.title === "Benchy for the shelf");
   check("where it came from is on the ticket",

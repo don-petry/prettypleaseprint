@@ -11,6 +11,7 @@ import {
   addMaterialAction,
   moveColorAction,
   moveMaterialAction,
+  setMaterialResinAction,
   toggleColorAction,
   toggleMaterialAction,
 } from "./actions";
@@ -68,7 +69,7 @@ export default async function CatalogPage({
         <Kicker>Admin · what is on the shelf</Kicker>
         <h1 className="m-0 mb-[13.2px] text-[46px] leading-[0.98] text-ink">Materials &amp; colours</h1>
         <p className="m-0 mb-[22px] max-w-[680px] text-[16.5px] leading-[1.5] text-ink-2 text-pretty">
-          Offer only combinations you can actually print today. Use the arrows to set the order shown on the request form. Turning something off hides it temporarily; removing it deletes the catalog entry and its colours. Old tickets are unchanged either way.
+          Offer only combinations you can actually print today. Use the arrows to set the order shown on the request form. Turning something off hides it temporarily; removing it deletes the catalog entry and its colours. Old tickets are unchanged either way. Mark a material as resin to show a rough time and cost on its tickets.
         </p>
 
         {params.toast && <div className="mb-[17.6px] max-w-[780px]"><Notice tone="good">{params.toast}</Notice></div>}
@@ -104,6 +105,20 @@ export default async function CatalogPage({
                   <input type="hidden" name="id" value={material.id} />
                   <button type="submit" className="stamp cursor-pointer rounded-chip border-[3px] border-ink bg-sun px-[13px] py-[5px] font-mono text-[11px] font-bold uppercase text-ink hover:bg-aqua">
                     Turn {material.active ? "off" : "on"}
+                  </button>
+                </form>
+                {/* Said by the owner, never read from the name: a resin can be
+                    called anything. */}
+                <form action={setMaterialResinAction}>
+                  <input type="hidden" name="id" value={material.id} />
+                  <input type="hidden" name="resin" value={material.resin ? "no" : "yes"} />
+                  <button
+                    type="submit"
+                    aria-pressed={material.resin}
+                    title="Tickets for a resin material show a rough time and cost"
+                    className={`cursor-pointer rounded-chip border-2 border-ink px-[10px] py-[4px] font-mono text-[10.5px] font-bold uppercase ${material.resin ? "bg-mint text-ink" : "bg-cream-3 text-ink-2"}`}
+                  >
+                    {material.resin ? "Resin" : "Not resin"}
                   </button>
                 </form>
                 <RemoveMaterialButton id={material.id} name={material.name} />

@@ -269,11 +269,15 @@
     "noName": "pas de nom",
     "builtInLanguage": "anglais, la langue de base",
     "notSet": "non renseigné",
+    "resinTiming": "couches de {layerMm} mm en {layerSeconds} s, les {bottomLayers} premières en {bottomSeconds} s, puis {finishMinutes} min",
+    "resinCost": "{price} {currency} le litre, plus {extraPercent} %",
     "fields": {
       "passkeyRpName": "nom des clés d’accès",
       "mailFromName": "nom de l’expéditeur",
       "defaultLocale": "langue par défaut",
       "buildVolume": "volume d’impression",
+      "resinTiming": "durée pour la résine",
+      "resinCost": "coût de la résine",
       "importSources": "importer depuis"
     }
   },
@@ -308,6 +312,14 @@
         "height": "Hauteur (mm)",
         "help": "Un ticket signale alors un modèle plus grand que cela, et si le tourner sur le plateau suffirait. Ce n’est qu’un avertissement : rien n’est refusé. Laissez les trois champs vides pour ne rien vérifier."
       },
+      "resinTiming": {
+        "label": "Le temps que prend la résine",
+        "help": "Un ticket en résine affiche alors une durée approximative. Les secondes se comptent d’une couche à la suivante : exposition et levée comprises. Seules les matières marquées comme résine sur la page Matières en ont une. Laissez tous les champs vides pour ne pas afficher de durée."
+      },
+      "resinCost": {
+        "label": "Le prix de la résine",
+        "help": "Un ticket en résine affiche alors un coût approximatif, calculé d’après le volume du modèle. Le supplément couvre les supports et les pertes ; indiquez 0 s’il n’y en a pas. La devise est son code à trois lettres, comme EUR. Laissez tous les champs vides pour ne pas afficher de coût."
+      },
       "importSources": {
         "label": "Importer depuis un lien",
         "option": "Permettre de coller un lien {source} au lieu d’envoyer un fichier",
@@ -318,6 +330,16 @@
     "save": "Enregistrer",
     "reauthNote": "Si votre connexion remonte à plus de cinq minutes, on vous demande d’abord de confirmer que c’est bien vous.",
     "allLocked": "Tout ici est fixé sur l’hôte.",
+    "resinFields": {
+      "layerMm": "Hauteur de couche (mm)",
+      "layerSeconds": "Secondes par couche",
+      "bottomLayers": "Couches de base",
+      "bottomSeconds": "Secondes par couche de base",
+      "finishMinutes": "Lavage et durcissement (min)",
+      "price": "Prix du litre",
+      "currency": "Devise",
+      "extraPercent": "Supplément pour supports et pertes (%)"
+    },
     "result": {
       "saved": "Enregistré. Cela s’applique dès la requête suivante.",
       "unchanged": "Rien n’a changé, donc rien n’a été enregistré.",
@@ -327,6 +349,8 @@
       "noToken": "Ce site demande un jeton d’accès, à définir sur l’hôte, avant de pouvoir être activé. Rien n’a été enregistré.",
       "invalidLocale": "Ce n’est pas une langue que l’application connaît. Rien n’a été enregistré.",
       "invalidVolume": "Ce n’est pas une taille d’imprimante : donnez la largeur, la profondeur et la hauteur en millimètres, chacune de 1 à {max}, ou laissez les trois champs vides. Rien n’a été enregistré.",
+      "invalid_resinTiming": "Donnez toutes les valeurs pour le temps que prend la résine, ou aucune : des couches de 0,005 à 1 mm, 600 secondes au plus chacune, 200 couches de base au plus, de 3600 secondes au plus, et 1440 minutes au plus de lavage et de durcissement. Rien n’a été enregistré.",
+      "invalid_resinCost": "Donnez un prix supérieur à zéro, un code de devise à trois lettres comme EUR et un supplément de 0 à 500 %, ou laissez les trois champs vides. Rien n’a été enregistré.",
       "unknown": "Ce formulaire nommait un réglage que cette page n’a pas. Rien n’a été enregistré.",
       "aField": "Un réglage"
     },
@@ -442,6 +466,21 @@
     "height": "Il fait {size, number} mm de haut ; l’imprimante accepte {limit, number} mm.",
     "turn": "Tourné de 90° sur le plateau, il tient.",
     "otherwise": "Le tourner de 90° sur le plateau ne suffit pas. Le réduire ou l’incliner peut le faire tenir."
+  },
+  "resin": {
+    "title": "Estimations approximatives",
+    "about": "environ {value}",
+    "lessThan": "moins de {amount}",
+    "hours": "{hours} h",
+    "minutes": "{minutes} min",
+    "hoursMinutes": "{hours} h {minutes} min",
+    "time": "Durée",
+    "timeBasis": "{layers, plural, one {# couche} other {# couches}} de {layer} mm pour la hauteur du fichier{finish, plural, =0 {} other {, plus # min de lavage et de durcissement}}.",
+    "onePlate": "Suppose que les {count, number} exemplaires sont imprimés ensemble sur un seul plateau ; chaque plateau de plus ajoute à nouveau son temps d’impression.",
+    "timeLimits": "Incliner le modèle ou ajouter des supports change la hauteur. Si le slicer donne une durée, fiez-vous plutôt à elle.",
+    "cost": "Coût de la résine",
+    "costBasis": "{ml} ml de résine pour {count, plural, one {un exemplaire} other {# exemplaires}}, dont {extra} % en plus pour les supports et les pertes.",
+    "costLimits": "Le modèle est compté plein : l’évider réduit le coût."
   },
   "ownerControls": {
     "needsYes": "Celui-ci attend un oui",

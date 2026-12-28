@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ok, storyResource, withActor } from "@/lib/api";
+import { ok, storyResources, withActor } from "@/lib/api";
 import {
   LIST_LIMIT_DEFAULT,
   LIST_LIMIT_MAX,
@@ -79,7 +79,7 @@ export const GET = withActor(async (request, actor) => {
   });
 
   return ok({
-    stories: stories.map(storyResource),
+    stories: await storyResources(stories),
     // Null on the last page. Feed it back as `?before=` for the next one.
     nextCursor,
   });

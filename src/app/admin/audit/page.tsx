@@ -5,6 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/authz";
 import type { BuildVolume } from "@/lib/build-volume";
+import type { ResinCost, ResinTiming } from "@/lib/resin";
 import { languageName } from "@/i18n/locales";
 import { relativeTime } from "@/lib/catalog";
 import { AppHeader } from "@/components/app-header";
@@ -242,6 +243,12 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
     const { width, depth, height } = value as Partial<BuildVolume>;
     return `${(Array.isArray(value) ? value : [width, depth, height]).map(String).join(" × ")} mm`;
   };
+  // In force they are figures; one cleared without being in force is its text.
+  const resin = (value: unknown): string => {
+    if (value === null || value === undefined) return t("notSet");
+    if (typeof value !== "object") return `“${String(value)}”`;
+    return "layerMm" in value ? t("resinTiming", value as ResinTiming) : t("resinCost", value as ResinCost);
+  };
   const show = (value: unknown): string =>
     value === null || value === undefined
       ? t("noName")
@@ -252,14 +259,15 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
         : `“${String(value)}”`;
   const label = (field: string): string =>
     field === "passkeyRpName" || field === "mailFromName" || field === "importSources" || field === "defaultLocale" ||
-    field === "buildVolume"
+    field === "buildVolume" || field === "resinTiming" || field === "resinCost"
       ? t(`fields.${field}`)
       : field;
   return (
     <span className="block" data-audit-changes>
       {Object.entries(changes).map(([field, raw]) => {
         const change = (raw ?? {}) as { from?: unknown; to?: unknown; cleared?: unknown };
-        const value = field === "defaultLocale" ? language : field === "buildVolume" ? volume : show;
+        const value = field === "defaultLocale" ? language : field === "buildVolume" ? volume
+          : field === "resinTiming" || field === "resinCost" ? resin : show;
         return (
           <span key={field} className="block">
             {t("change", { field: label(field), from: value(change.from), to: value(change.to) })}
