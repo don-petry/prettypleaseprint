@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { auditRow } from "@/lib/audit";
 import { requireAdmin } from "@/lib/authz";
+import { BuildVolumeInput } from "@/lib/build-volume";
 import { db } from "@/lib/db";
 import { requireFreshAuth } from "@/lib/reauth";
 import { offeredLocales } from "@/i18n/catalogue";
@@ -48,6 +49,16 @@ function text(formData: FormData, name: string, unsaved: string | null): string 
   return value === "" || value === unsaved ? null : value;
 }
 
+/**
+ * The three sizes, in the order the form has them. All empty is "not set";
+ * some empty is left as a non-number, so that a depth somebody forgot is
+ * refused rather than saved as a printer with no depth.
+ */
+function sizes(formData: FormData, name: string): number[] {
+  const typed = formData.getAll(name).map((v) => String(v).trim());
+  return typed.every((v) => v === "") ? [] : typed.map((v) => (v === "" ? NaN : Number(v)));
+}
+
 type Stored = NonNullable<SettingsRow>;
 
 /**
@@ -64,6 +75,10 @@ function ignored(field: SettingKey, before: Stored): unknown {
     // A language whose file a later image no longer has.
     const value = before.defaultLocale ?? null;
     return value !== null && !offeredLocales().includes(value) ? value : undefined;
+  }
+  if (field === "buildVolume") {
+    const value = before.buildVolume ?? [];
+    return BuildVolumeInput.safeParse(value).success ? undefined : value;
   }
   const value = before[field];
   return value !== null && !DisplayName.safeParse(value).success ? value : undefined;
@@ -117,6 +132,8 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
     raw[field] =
       field === "importSources"
         ? formData.getAll("importSources").map(String)
+        : field === "buildVolume"
+        ? sizes(formData, field)
         : // The language select's empty option is English, the built-in
           // default; "en" itself means the same, and is not stored either.
           text(formData, field, field === "defaultLocale" ? SOURCE_LOCALE : unsaved[field].value);
@@ -135,7 +152,7 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
         ON CONFLICT ("id") DO NOTHING`;
       const [row] = await tx.$queryRaw<Stored[]>`
         SELECT "passkeyRpName", COALESCE("importSources", ARRAY[]::TEXT[]) AS "importSources", "mailFromName",
-               "defaultLocale"
+               "defaultLocale", COALESCE("buildVolume", ARRAY[]::DOUBLE PRECISION[]) AS "buildVolume"
         FROM "instanceSettings" WHERE "id" = ${SETTINGS_ID} FOR UPDATE`;
       const before: Stored = row!;
       const next: Stored = { ...before, ...input };

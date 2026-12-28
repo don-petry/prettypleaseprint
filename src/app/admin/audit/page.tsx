@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/authz";
+import type { BuildVolume } from "@/lib/build-volume";
 import { languageName } from "@/i18n/locales";
 import { relativeTime } from "@/lib/catalog";
 import { AppHeader } from "@/components/app-header";
@@ -234,6 +235,13 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
     value === null || value === undefined
       ? t("builtInLanguage")
       : `“${languageName(String(value)) ?? String(value)}”`;
+  // In force it is three named sizes; one cleared without being in force is
+  // whatever the row held.
+  const volume = (value: unknown): string => {
+    if (value === null || value === undefined) return t("notSet");
+    const { width, depth, height } = value as Partial<BuildVolume>;
+    return `${(Array.isArray(value) ? value : [width, depth, height]).map(String).join(" × ")} mm`;
+  };
   const show = (value: unknown): string =>
     value === null || value === undefined
       ? t("noName")
@@ -243,14 +251,15 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
           : t("none")
         : `“${String(value)}”`;
   const label = (field: string): string =>
-    field === "passkeyRpName" || field === "mailFromName" || field === "importSources" || field === "defaultLocale"
+    field === "passkeyRpName" || field === "mailFromName" || field === "importSources" || field === "defaultLocale" ||
+    field === "buildVolume"
       ? t(`fields.${field}`)
       : field;
   return (
     <span className="block" data-audit-changes>
       {Object.entries(changes).map(([field, raw]) => {
         const change = (raw ?? {}) as { from?: unknown; to?: unknown; cleared?: unknown };
-        const value = field === "defaultLocale" ? language : show;
+        const value = field === "defaultLocale" ? language : field === "buildVolume" ? volume : show;
         return (
           <span key={field} className="block">
             {t("change", { field: label(field), from: value(change.from), to: value(change.to) })}

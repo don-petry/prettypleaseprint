@@ -21,7 +21,7 @@ import "./_env";
  * Which field is locked is the running app's environment's to say, and the
  * suite follows the page: the test stack pins PASSKEY_RP_NAME (so a locked
  * field, and a forged save of it, are covered) and leaves IMPORT_SOURCES and
- * DEFAULT_LOCALE unset and MAIL_FROM a bare address (so the owner's path is
+ * DEFAULT_LOCALE and BUILD_VOLUME unset and MAIL_FROM a bare address (so the owner's path is
  * covered for those). Run
  * it against other environments too when changing this.
  *
@@ -348,6 +348,35 @@ function theRule() {
   } else {
     console.info("  skip  messages/ holds English alone — no language to save as a default");
   }
+  // What the printer can take. Unset is the default, and means no check.
+  const volume = (list: number[] | undefined, env: Record<string, string> = {}) =>
+    resolveSettings({ ...stored, buildVolume: list }, env).buildVolume;
+  check("with nothing set, there is no build volume",
+        resolveSettings(null, {}).buildVolume.value === null && volume([]).value === null && volume([]).source === "default" &&
+        volume(undefined).source === "default");
+  check("a saved one applies where the environment is silent",
+        same(volume([218, 118.5, 220]), { value: { width: 218, depth: 118.5, height: 220 }, source: "db", envVar: "BUILD_VOLUME" }));
+  const pinnedVolume = resolveSettings({ ...stored, buildVolume: [1, 2, 3] }, { BUILD_VOLUME: "220x220x250" });
+  check("BUILD_VOLUME beats it, and locks the field",
+        same(pinnedVolume.buildVolume.value, { width: 220, depth: 220, height: 250 }) && lockedFields(pinnedVolume).has("buildVolume"));
+  check("an empty BUILD_VOLUME is not set", volume([1, 2, 3], { BUILD_VOLUME: " " }).source === "db");
+  check("a stored one that is not three sizes is ignored", volume([220, 220]).source === "default" && volume([220, 220, -1]).value === null);
+  const volumeErrors: string[] = [];
+  const realError = console.error;
+  console.error = (...args: unknown[]) => void volumeErrors.push(args.join(" "));
+  try {
+    const typo = () => volume([1, 2, 3], { BUILD_VOLUME: "220x220" });
+    check("a BUILD_VOLUME that cannot be read checks nothing, and still locks the field — not the saved one",
+          typo().value === null && typo().source === "env");
+    check("…with one line in the log, not one per request",
+          volumeErrors.filter((l) => l.includes('BUILD_VOLUME="220x220" is ignored')).length === 1, volumeErrors.join(" | "));
+  } finally {
+    console.error = realError;
+  }
+  for (const bad of [[220], [220, 220], [220, 220, 0], [220, 220, NaN], [220, 220, 99999], [1, 2, 3, 4]]) {
+    check(`the form refuses ${JSON.stringify(bad)} as a build volume`, !SettingsInput.safeParse({ buildVolume: bad }).success);
+  }
+
   const warned: string[] = [];
   const realWarn = console.warn;
   console.warn = (...args: unknown[]) => void warned.push(args.join(" "));
@@ -644,6 +673,58 @@ async function main() {
     await owner.save(await settingsPage(owner), { defaultLocale: code });
     await owner.save(await settingsPage(owner), { defaultLocale: SOURCE_LOCALE });
     check("choosing English stores nothing: it is the built-in default", (await row())?.defaultLocale === null);
+  }
+
+  // ------------------------------------------------------------------
+  section("what the printer can take");
+  page = await settingsPage(owner);
+  if (isLocked(page, "buildVolume")) {
+    check("BUILD_VOLUME is set, so the field is locked and says by what", page.includes("BUILD_VOLUME"));
+    const before = (await changedRows()).length;
+    const forged = await owner.save(page, { fields: ["buildVolume"], buildVolume: ["1", "2", "3"] });
+    check("a save that names it anyway is refused", landed(forged).includes("result=locked") && landed(forged).includes("field=buildVolume"),
+          landed(forged));
+    check("and nothing was stored or audited", !(await row())?.buildVolume.length && (await changedRows()).length === before);
+  } else {
+    const before = (await changedRows()).length;
+    const fields = (html: string) =>
+      (html.match(/<input\b[^>]*>/g) ?? []).filter((i) => i.includes('name="buildVolume"')).map((i) => /value="([^"]*)"/.exec(i)?.[1] ?? "");
+    check("it starts empty: width, depth and height", same(fields(page), ["", "", ""]), JSON.stringify(fields(page)));
+
+    for (const bad of [["218", "", "220"], ["218", "118", "0"], ["218", "118", "tall"], ["218", "118"]]) {
+      const r = await owner.save(page, { buildVolume: bad });
+      check(`refused: ${JSON.stringify(bad)}`, landed(r).includes("result=invalid") && landed(r).includes("field=buildVolume"), landed(r));
+    }
+    const refused = await (await owner.go(`${APP}/admin/settings?result=invalid&field=buildVolume`)).text();
+    check("…in words about sizes, not names", refused.includes("not a printer’s size") && !refused.includes("64 characters"));
+    check("and none of them was stored", !(await row())?.buildVolume.length && (await changedRows()).length === before);
+
+    const saved = await owner.save(page, { buildVolume: ["218", "118.5", "220"] });
+    check("three sizes are saved, as numbers", landed(saved).includes("result=saved") && same((await row())?.buildVolume, [218, 118.5, 220]),
+          `${landed(saved)} ${JSON.stringify((await row())?.buildVolume)}`);
+    check("on the trail, before and after",
+          same(changesOf((await changedRows()).at(-1)), { buildVolume: { from: null, to: { width: 218, depth: 118.5, height: 220 } } }),
+          JSON.stringify((await changedRows()).at(-1)?.detail));
+    const audit = unescapeHtml(await (await owner.go(`${APP}/admin/audit?lens=settings`)).text());
+    check("and the audit page spells it out", audit.includes("build volume: not set → 218 × 118.5 × 220 mm"),
+          (audit.match(/build volume:[^<]*/) ?? ["nothing"])[0]);
+
+    page = await settingsPage(owner);
+    check("the page opens on them", same(fields(page), ["218", "118.5", "220"]), JSON.stringify(fields(page)));
+    const again = await owner.save(page, {});
+    check("saving them unchanged writes nothing", landed(again).includes("result=unchanged"), landed(again));
+
+    await db.instanceSettings.update({ where: { id: "instance" }, data: { buildVolume: [218, 118] } });
+    page = await settingsPage(owner);
+    check("a stored volume that is not three sizes is shown as not set", same(fields(page), ["", "", ""]), JSON.stringify(fields(page)));
+    await owner.save(page, {});
+    const last = (await changedRows()).at(-1);
+    check("and the next save clears it, and says what was cleared",
+          (await row())?.buildVolume.length === 0 && same(changesOf(last)?.buildVolume?.cleared, [218, 118]), JSON.stringify(last?.detail));
+
+    await owner.save(await settingsPage(owner), { buildVolume: ["218", "118", "220"] });
+    await owner.save(await settingsPage(owner), { buildVolume: ["", "", ""] });
+    check("emptying all three goes back to not set", (await row())?.buildVolume.length === 0);
   }
 
   // ------------------------------------------------------------------

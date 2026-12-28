@@ -4,6 +4,7 @@ import { offeredLocales } from "@/i18n/catalogue";
 import { SOURCE_LOCALE, languageName } from "@/i18n/locales";
 import { authMethods } from "@/lib/auth-methods";
 import { requireAdmin } from "@/lib/authz";
+import { MAX_BUILD_MM } from "@/lib/build-volume";
 import { ipSource } from "@/lib/client-ip";
 import { mailStatus } from "@/lib/email";
 import { IMPORT_SOURCES, SOURCE_LABEL } from "@/lib/import-source";
@@ -51,6 +52,8 @@ export default async function SettingsPage({
       ? t("result.invalidSources")
       : outcome === "invalid" && fieldName === "defaultLocale"
       ? t("result.invalidLocale")
+      : outcome === "invalid" && fieldName === "buildVolume"
+      ? t("result.invalidVolume", { max: MAX_BUILD_MM })
       : outcome === "locked" || outcome === "invalid"
       ? t(`result.${outcome}`, { field: fieldName ? t(`fields.${fieldName}.label`) : t("result.aField") })
       : outcome === "unknown"
@@ -164,6 +167,35 @@ export default async function SettingsPage({
               <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t("fields.defaultLocale.help")}</p>
               {origin("defaultLocale")}
             </div>
+
+            {/* Three fields of one name: one setting, saved whole or not at all. */}
+            <fieldset
+              className="m-0 mb-[22px] border-0 p-0"
+              data-setting="buildVolume"
+              data-locked={locked.has("buildVolume")}
+            >
+              <legend className="mb-[6px] block p-0 font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-ink-2">
+                {t("fields.buildVolume.label")}
+              </legend>
+              <div className="grid grid-cols-3 gap-[13.2px]">
+                {(["width", "depth", "height"] as const).map((side) => (
+                  <label key={side} className="text-[13.5px] font-bold text-ink">
+                    {t(`fields.buildVolume.${side}`)}
+                    <Input
+                      type="number"
+                      min={1}
+                      max={MAX_BUILD_MM}
+                      step="any"
+                      name={locked.has("buildVolume") ? undefined : "buildVolume"}
+                      defaultValue={settings.buildVolume.value?.[side] ?? ""}
+                      disabled={locked.has("buildVolume")}
+                    />
+                  </label>
+                ))}
+              </div>
+              <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t("fields.buildVolume.help")}</p>
+              {origin("buildVolume")}
+            </fieldset>
 
             <fieldset
               className="m-0 mb-[22px] border-0 p-0"
