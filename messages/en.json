@@ -157,6 +157,7 @@
     "storyImported": "{actor} imported “{title}”.",
     "storyMoved": "{actor} moved “{title}” to {status, select, Requested {Requested} Accepted {Accepted} Printing {Printing} Done {Done} Delivery {Delivery} Declined {Declined} other {{status}}}.",
     "storyDeclined": "{actor} declined “{title}”.",
+    "storyDeclinedReason": "{actor} declined “{title}”: {reason}",
     "storyFlagged": "{actor} flagged “{title}”: {reason}",
     "storyFlagCleared": "{actor} cleared the flag on “{title}”.",
     "storyWithdrawn": "{actor} withdrew {ref} — “{title}”.",
@@ -423,6 +424,7 @@
     "printSettings": "Print settings",
     "whereItsAt": "Where it’s at",
     "declinedAgo": "This one was declined {ago}.",
+    "declinedReason": "Reason: {reason}",
     "step": {
       "now": "now",
       "cleared": "cleared",
@@ -451,6 +453,8 @@
     "clearFlag": "Clear the flag",
     "decline": "Decline",
     "declineConfirm": "Decline this one? It cannot be undone.",
+    "declineReason": "Why you are declining it (optional)",
+    "declinePlaceholder": "why not? (optional)",
     "declineYes": "Yes, decline"
   },
   "conversation": {

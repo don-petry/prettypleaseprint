@@ -176,6 +176,7 @@ export function storyResource(story: StoryRow) {
     status: story.status,
     flagged: story.flagged,
     flagReason: story.flagReason,
+    declineReason: story.declineReason,
     quantity: story.quantity,
     priority: story.priority,
     material: story.material,

@@ -315,6 +315,25 @@ async function main() {
   check("Requested -> Declined", row?.status === "Declined", String(row?.status));
   check("declining is audited",
         (await db.auditEvent.count({ where: { action: "story.declined" } })) === 1);
+  check("a form sent with no reason stores none", row?.declineReason === null, String(row?.declineReason));
+  check("and the requester's ticket does not hint at one",
+        !rendered(await (await client.go(`${APP}/story/${fresh.id}`)).text()).includes("Reason:"));
+
+  // Markup in the reason, because it is shown to somebody other than its author.
+  const why = `<b>Too tall</b> & "thin"`;
+  const lamp = await makeStory(ayla.id, "Floor lamp, one piece");
+  page = await (await ruben.go(`${APP}/story/${lamp.id}`)).text();
+  await ruben.submit(`${APP}/story/${lamp.id}`, page, formIndexContaining(page, "Yes, decline"), { reason: why });
+  row = await db.story.findUnique({ where: { id: lamp.id } });
+  check("a reason typed on the form is stored", row?.status === "Declined" && row.declineReason === why,
+        `${row?.status} ${row?.declineReason}`);
+  const lampPage = rendered(await (await client.go(`${APP}/story/${lamp.id}`)).text());
+  check("the requester reads it on the ticket, as text and never markup",
+        unescapeHtml(lampPage).includes(`Reason: ${why}`) && !lampPage.includes("<b>Too tall</b>"));
+  check("and in their notification",
+        (await db.notification.findFirst({
+          where: { recipientId: ayla.id, storyId: lamp.id }, orderBy: { createdAt: "desc" },
+        }))?.text.includes(why) === true);
 
   /*
    * A bare POST carries no action id, so Next never routes it and nothing runs.
@@ -986,6 +1005,14 @@ async function main() {
         (await arrives(admin.email, new RegExp(`PPP-${100 + mailed.id}`))) !== null);
   check("nobody is emailed about their own action",
         !(await inbox(ayla.email)).some((m) => /teal|comment/i.test(m.Subject)));
+
+  const refused = await makeStory(ayla.id, "Floor lamp, by mail");
+  await ruben.raw(`${APP}/api/stories/${refused.id}/decline`, json({ reason: "<i>Taller</i> than the bed" }));
+  const no = await arrives(ayla.email, new RegExp(`PPP-${100 + refused.id}:`));
+  check("a decline's reason is in the email, in both versions and as text",
+        no?.Text.includes("<i>Taller</i> than the bed") === true &&
+        no?.HTML.includes("&lt;i&gt;Taller&lt;/i&gt; than the bed") === true && !no?.HTML.includes("<i>Taller</i>"),
+        no?.Text ?? "nothing arrived for the requester");
 
   // The owner moving their own ticket along: the Activity row is written as
   // it always was, but nobody is emailed about what they did themselves.
