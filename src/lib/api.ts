@@ -5,6 +5,7 @@ import { currentUser } from "@/lib/authz";
 import { storedSize } from "@/lib/build-volume";
 import { storyRef, type Actor } from "@/lib/scope";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
+import type { LibraryRow } from "@/lib/library";
 import { trustedSourceLink } from "@/lib/import-source";
 import type { Prisma } from "@prisma/client";
 
@@ -210,6 +211,30 @@ export function storyResource(story: StoryRow) {
     createdAt: story.createdAt.toISOString(),
     updatedAt: story.updatedAt.toISOString(),
     modelPageUrl: story.modelPageUrl,
+  };
+}
+
+/** A library entry, field by field for the same reason. */
+export function libraryResource(entry: LibraryRow) {
+  return {
+    id: entry.id,
+    title: entry.title,
+    designer: entry.designer,
+    license: entry.license,
+    source: entry.sourceUrl,
+    retired: entry.retiredAt !== null,
+    file: {
+      filename: entry.filename,
+      size: entry.fileSize,
+      mimeType: entry.mimeType,
+      dims: entry.dims,
+      url: `/api/library/${entry.id}/model`,
+    },
+    // The pages a person would open, so a search result can link to them.
+    page: `/library/${entry.id}`,
+    requestPage: `/library/${entry.id}/request`,
+    createdAt: entry.createdAt.toISOString(),
+    updatedAt: entry.updatedAt.toISOString(),
   };
 }
 

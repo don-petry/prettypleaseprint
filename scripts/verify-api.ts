@@ -218,6 +218,7 @@ async function main() {
     "/api/notifications", "/api/notifications/read",
     "/api/catalog", "/api/upload", "/api/models/{id}",
     "/api/import", "/api/import/files",
+    "/api/library", "/api/library/{id}", "/api/library/{id}/request", "/api/library/{id}/model",
   ]) {
     check(`it documents ${expected}`, paths.includes(expected));
   }

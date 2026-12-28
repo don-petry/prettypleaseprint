@@ -7,6 +7,7 @@ import { ACCEPTED_EXTENSIONS, MAX_BYTES, formatBytes } from "@/lib/models";
 import { FLOW } from "@/lib/scope";
 import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
+import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 
 /**
@@ -185,6 +186,44 @@ const STORY_SCHEMA = {
   },
 } as const;
 
+const LIBRARY_SCHEMA = {
+  type: "object",
+  description:
+    "A model an admin has checked, that anyone signed in may request. It says " +
+    "nothing of who added it or which ticket it came from.",
+  required: ["id", "title", "retired", "file", "page", "requestPage"],
+  properties: {
+    id: { type: "integer", examples: [7] },
+    title: { type: "string", examples: ["Cable clip"] },
+    designer: { type: ["string", "null"] },
+    license: { type: ["string", "null"], examples: ["CC BY 4.0"] },
+    source: {
+      type: ["string", "null"],
+      format: "uri",
+      description: "The model's page, as an admin entered it. Always `https`.",
+    },
+    retired: { type: "boolean", description: "Always false for a member, who sees no retired entry." },
+    file: {
+      type: "object",
+      properties: {
+        filename: { type: "string", examples: ["cable-clip.stl"] },
+        size: { type: "integer", description: "Bytes." },
+        mimeType: { type: "string", examples: ["model/stl"] },
+        dims: { type: ["string", "null"], examples: ["41 × 22 × 9 mm"] },
+        url: { type: "string", examples: ["/api/library/7/model"] },
+      },
+    },
+    page: { type: "string", description: "The entry's page.", examples: ["/library/7"] },
+    requestPage: {
+      type: "string",
+      description: "The request form with this model already chosen.",
+      examples: ["/library/7/request"],
+    },
+    createdAt: { type: "string", format: "date-time" },
+    updatedAt: { type: "string", format: "date-time" },
+  },
+} as const;
+
 const COMMENT_SCHEMA = {
   type: "object",
   properties: {
@@ -227,6 +266,23 @@ const storyIdParam = {
   description: "The numeric story id — `4`, not `PPP-104`.",
   schema: { type: "integer", minimum: 1 },
 } as const;
+
+const libraryIdParam = {
+  name: "id",
+  in: "path",
+  required: true,
+  description: "The library entry's id.",
+  schema: { type: "integer", minimum: 1 },
+} as const;
+
+const libraryResponse = (description: string) => ({
+  description,
+  content: {
+    "application/json": {
+      schema: { type: "object", properties: { model: { $ref: "#/components/schemas/LibraryModel" } } },
+    },
+  },
+});
 
 const storyResponse = (description: string, extra: Record<string, unknown> = {}) => ({
   description,
@@ -335,6 +391,7 @@ export async function buildOpenApiDocument() {
 
     tags: [
       { name: "stories", description: "Print requests — the tickets on the board." },
+      { name: "library", description: "Models an admin has checked, that anyone may request." },
       { name: "queue", description: "The printer owner's actions on a ticket." },
       { name: "conversation", description: "The thread that lives on a ticket." },
       { name: "activity", description: "Your notifications." },
@@ -363,10 +420,12 @@ export async function buildOpenApiDocument() {
       schemas: {
         Error: ERROR,
         Story: STORY_SCHEMA,
+        LibraryModel: LIBRARY_SCHEMA,
         Comment: COMMENT_SCHEMA,
         Notification: NOTIFICATION_SCHEMA,
         // Derived from the Zod schemas the handlers actually validate with.
         Wish: jsonSchema(WishSchema),
+        LibraryEntry: jsonSchema(LibraryEntrySchema),
         FlagReason: jsonSchema(z.object({ reason: ReasonSchema })),
         DeclineReason: jsonSchema(z.object({ reason: DeclineReasonSchema.nullish() })),
         CommentBody: jsonSchema(z.object({ body: BodySchema })),
@@ -855,6 +914,220 @@ export async function buildOpenApiDocument() {
                 },
               },
             },
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
+      "/api/library": {
+        get: {
+          tags: ["library"],
+          summary: "Browse and search the library",
+          description:
+            "Newest first, the same for everyone signed in. Pages like " +
+            "`GET /api/stories`: pass `nextCursor` back as `before`. To request " +
+            "one, link a person to its `requestPage` or call " +
+            "`POST /api/library/{id}/request`.",
+          parameters: [
+            {
+              name: "q",
+              in: "query",
+              description: "Part of the title, in any case.",
+              schema: { type: "string", maxLength: 120 },
+            },
+            {
+              name: "retired",
+              in: "query",
+              description: "The retired entries instead. A member gets none.",
+              schema: { type: "boolean" },
+            },
+            {
+              name: "limit",
+              in: "query",
+              schema: { type: "integer", minimum: 1, maximum: LIBRARY_LIMIT_MAX, default: LIBRARY_LIMIT_DEFAULT },
+            },
+            {
+              name: "before",
+              in: "query",
+              description: "The `nextCursor` from the previous page.",
+              schema: { type: "integer", minimum: 1 },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "A page of the library.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      models: { type: "array", items: { $ref: "#/components/schemas/LibraryModel" } },
+                      nextCursor: { type: ["integer", "null"], description: "Null on the last page." },
+                    },
+                  },
+                },
+              },
+            },
+            "400": errorResponse("A filter did not parse."),
+            ...COMMON_ERRORS,
+          },
+        },
+        post: {
+          tags: ["library"],
+          summary: "Add a model",
+          description:
+            "Admins only. Send a file as `multipart/form-data`, or JSON with a " +
+            "`storyId` to copy that ticket's model. Either is inspected as an " +
+            "upload is, and the library keeps its own copy.\n\n" +
+            "Only the bytes are taken from a ticket. The title, designer, " +
+            "licence and link are the ones sent here, and the file is named " +
+            "after the title.",
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  allOf: [
+                    { $ref: "#/components/schemas/LibraryEntry" },
+                    {
+                      type: "object",
+                      required: ["file"],
+                      properties: {
+                        file: {
+                          type: "string",
+                          format: "binary",
+                          description: `The model. At most ${formatBytes(MAX_BYTES)}.`,
+                        },
+                      },
+                    },
+                  ],
+                },
+                encoding: { file: { contentType: "application/octet-stream" } },
+              },
+              "application/json": {
+                schema: {
+                  allOf: [
+                    { $ref: "#/components/schemas/LibraryEntry" },
+                    {
+                      type: "object",
+                      required: ["storyId"],
+                      properties: { storyId: { type: "integer", minimum: 1 } },
+                    },
+                  ],
+                },
+                example: { storyId: 4, title: "Cable clip", license: "CC BY 4.0" },
+              },
+            },
+          },
+          responses: {
+            "201": libraryResponse("Added."),
+            "400": errorResponse("No file or ticket named, or a field did not parse."),
+            "403": errorResponse("Only the printer owner can do that."),
+            "404": errorResponse("No such ticket."),
+            "413": errorResponse("Larger than the cap."),
+            "422": errorResponse("The bytes are not an acceptable model."),
+            "502": errorResponse("The file could not be read or written. Nothing was saved."),
+            "503": errorResponse("Too many models are being handled at once."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
+      "/api/library/{id}": {
+        get: {
+          tags: ["library"],
+          summary: "One library entry",
+          parameters: [libraryIdParam],
+          responses: {
+            "200": {
+              description: "The entry.",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/LibraryModel" } } },
+            },
+            "404": errorResponse("No such entry, or a retired one and you are a member."),
+            ...COMMON_ERRORS,
+          },
+        },
+        patch: {
+          tags: ["library"],
+          summary: "Edit, retire or restore an entry",
+          description:
+            "Admins only. A field left out keeps its value. `retired: true` " +
+            "takes the entry off the shelf, `false` puts it back. The file " +
+            "cannot be changed, and tickets already made from the entry are " +
+            "not affected by any of this.",
+          parameters: [libraryIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string", minLength: 1, maxLength: 120 },
+                    designer: { type: ["string", "null"], maxLength: 120 },
+                    license: { type: ["string", "null"], maxLength: 120 },
+                    sourceUrl: { type: ["string", "null"], format: "uri", maxLength: 2000 },
+                    retired: { type: "boolean" },
+                  },
+                },
+                example: { retired: true },
+              },
+            },
+          },
+          responses: {
+            "200": libraryResponse("The entry as it now stands."),
+            "400": errorResponse("A field did not parse."),
+            "403": errorResponse("Only the printer owner can do that."),
+            "404": errorResponse("No such entry."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
+      "/api/library/{id}/request": {
+        post: {
+          tags: ["library"],
+          summary: "Request a model from the library",
+          description:
+            "`POST /api/upload` without the file. The body is the same wish, " +
+            "held to the same rules, and the result is an ordinary `Requested` " +
+            "ticket that waits for approval like any other. Leave `title` or " +
+            "`modelPageUrl` out and they come from the entry.\n\n" +
+            "The ticket gets its own copy of the file.",
+          parameters: [libraryIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Wish" },
+                example: { material: "PETG", colorName: "Slate", quantity: 2, tip: "A beer" },
+              },
+            },
+          },
+          responses: {
+            "201": storyResponse("The new ticket, and the printer owner was told."),
+            "400": errorResponse("A field did not parse, or is not on offer."),
+            "404": errorResponse("No such entry."),
+            "409": errorResponse("The entry has been retired."),
+            "502": errorResponse("The file could not be read or written. Nothing was saved."),
+            "503": errorResponse("Too many models are being handled at once."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
+      "/api/library/{id}/model": {
+        get: {
+          tags: ["library"],
+          summary: "Download a library model",
+          parameters: [libraryIdParam],
+          responses: {
+            "200": {
+              description: "The file, as an attachment.",
+              content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+            },
+            "404": errorResponse("No such entry, or a retired one and you are a member."),
+            "502": errorResponse("The file could not be read from disk."),
             ...COMMON_ERRORS,
           },
         },
