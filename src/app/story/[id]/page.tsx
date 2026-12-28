@@ -18,6 +18,7 @@ import { Conversation } from "@/components/conversation";
 import { ModelViewer } from "@/components/model-viewer";
 import { ModelTooLarge } from "@/components/model-too-large";
 import { OpenInSlicer, SLICER_NAME } from "@/components/open-in-slicer";
+import { FitWarning } from "@/components/fit-warning";
 import { DownloadModel } from "@/components/download-model";
 import { Toast } from "@/components/toast";
 import { ColorSwatch } from "@/components/color-swatch";
@@ -119,6 +120,9 @@ export default async function StoryPage({
                 </span>
               ))}
             </div>
+
+            {/* Not once it has been printed: it evidently fitted. */}
+            {story.status !== "Delivery" && story.status !== "Done" && <FitWarning story={story} />}
 
             {/* Where an imported model came from: the page with its author,
                 its licence and its print notes, which the file alone does not

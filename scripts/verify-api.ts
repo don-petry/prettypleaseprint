@@ -305,6 +305,18 @@ async function main() {
         JSON.stringify(oneStory.body).slice(0, 200));
   check("and neither is the uploader's address",
         !JSON.stringify(oneStory.body).includes("@office.example"));
+  // `mine` was made without a size, as every ticket from before sizes were
+  // stored is. Null, and not numbers read back out of `dims`.
+  type Sized = { file: { dims: string | null; sizeMm: { x: number; y: number; z: number } | null } };
+  check("a ticket with no stored size says so, whatever its `dims` reads",
+        (oneStory.body as unknown as Sized).file.sizeMm === null && (oneStory.body as unknown as Sized).file.dims !== null,
+        JSON.stringify(oneStory.body.file));
+  await db.story.update({ where: { id: mine.id }, data: { sizeX: 41.2, sizeY: 22, sizeZ: 8.9 } });
+  const sized = await client.json<Sized>(`${APP}/api/stories/${mine.id}`);
+  check("one with a size carries it as numbers, in millimetres",
+        JSON.stringify(sized.body.file.sizeMm) === JSON.stringify({ x: 41.2, y: 22, z: 8.9 }), JSON.stringify(sized.body.file));
+  const storySchema = doc.components?.schemas?.Story as { properties?: { file?: { properties?: Record<string, unknown> } } };
+  check("and the document describes it", Boolean(storySchema?.properties?.file?.properties?.sizeMm));
 
   // ------------------------------------------------------------------
   section("the flow, over JSON, with the same rules as the forms");

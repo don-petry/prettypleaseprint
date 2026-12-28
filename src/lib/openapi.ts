@@ -142,6 +142,16 @@ const STORY_SCHEMA = {
             "3MF `unit` attribute. Null for a file measured before this existed.",
           examples: ["41 × 22 × 9 mm"],
         },
+        sizeMm: {
+          type: ["object", "null"],
+          description:
+            "The same box as numbers, in millimetres to a tenth, as the file " +
+            "lies: `x` is the width, `y` the depth, `z` the height. Null for a " +
+            "ticket opened before sizes were stored.",
+          required: ["x", "y", "z"],
+          properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" } },
+          examples: [{ x: 41.2, y: 22, z: 8.9 }],
+        },
         url: {
           type: "string",
           description:

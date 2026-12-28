@@ -911,6 +911,8 @@ owner changes them in the app, under **Settings** (`/admin/settings`):
   (`PASSKEY_RP_NAME`),
 - the name mail is sent under — the address stays in `MAIL_FROM`,
 - the language for anybody who has not chosen one ([`DEFAULT_LOCALE`](#language)),
+- what the printer can take, so a ticket can say when its model is larger
+  ([`BUILD_VOLUME`](#the-size-of-the-printer)),
 - whether people can import from a link (`IMPORT_SOURCES`).
 
 A change applies to the next request. Saving asks the owner to confirm who
@@ -937,6 +939,27 @@ v0.4.0 does not know the table: importing goes off unless `IMPORT_SOURCES`
 turns it on, and the passkey and mail names go back to what `.env.docker`
 says, or the defaults. The row stays in the database, and the choices come
 back with the upgrade.
+
+### The size of the printer
+
+Nothing is checked until this is set. The owner gives the width, depth and
+height in millimetres under **Settings** (*What the printer can take*), or it
+is pinned from outside, which locks the fields there:
+
+```sh
+BUILD_VOLUME="220x220x250"
+```
+
+A ticket whose model is larger then says which dimension is too large, and
+whether turning the model 90° on the plate makes it fit. The requester sees it
+as soon as the request is sent, and before *Print again*. It is only a warning:
+nothing is refused, because a model can be scaled or tilted. Exactly the size
+of the printer fits.
+
+Tickets opened before this existed have no stored size and show no warning. A
+`BUILD_VOLUME` that is not three sizes is ignored rather than stopping the app
+— `[settings] BUILD_VOLUME="…" is ignored` in the app's log, once — and the
+fields stay locked, so nothing is checked.
 
 ### Language
 

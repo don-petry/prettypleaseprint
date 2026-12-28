@@ -266,10 +266,12 @@
     "none": "none",
     "noName": "no name",
     "builtInLanguage": "English, the built-in default",
+    "notSet": "not set",
     "fields": {
       "passkeyRpName": "passkey name",
       "mailFromName": "mail sender name",
       "defaultLocale": "default language",
+      "buildVolume": "build volume",
       "importSources": "importing from"
     }
   },
@@ -297,6 +299,13 @@
         "help": "For a visitor whose browser asks for none of the languages this app has, and for mail to anybody who has not picked one on their profile — invitations included. Everyone can still choose their own.",
         "builtIn": "English, the built-in default"
       },
+      "buildVolume": {
+        "label": "What the printer can take",
+        "width": "Width (mm)",
+        "depth": "Depth (mm)",
+        "height": "Height (mm)",
+        "help": "A ticket then says when its model is larger than this, and whether turning it on the plate would help. It is only a warning: nothing is refused. Leave all three empty to check nothing."
+      },
       "importSources": {
         "label": "Importing from a link",
         "option": "Let people paste a {source} link instead of uploading a file",
@@ -313,6 +322,7 @@
       "invalid": "{field} cannot be saved like that: use at most 64 characters, on one line, without \" < > \\ or invisible formatting characters. Nothing was saved.",
       "invalidSources": "That is not a site this app can import from. Nothing was saved.",
       "invalidLocale": "That is not a language this app has. Nothing was saved.",
+      "invalidVolume": "That is not a printer’s size: give the width, depth and height in millimetres, each from 1 to {max}, or leave all three empty. Nothing was saved.",
       "unknown": "That form named a setting this page does not have. Nothing was saved.",
       "aField": "A setting"
     },
@@ -420,6 +430,14 @@
       "cleared": "cleared",
       "waiting": "waiting"
     }
+  },
+  "fit": {
+    "lead": "As it lies in the file, this model is larger than the printer can take:",
+    "width": "It is {size, number} mm wide; the printer takes {limit, number} mm.",
+    "depth": "It is {size, number} mm deep; the printer takes {limit, number} mm.",
+    "height": "It is {size, number} mm tall; the printer takes {limit, number} mm.",
+    "turn": "Turned 90° on the plate, it fits.",
+    "otherwise": "Turning it 90° on the plate is not enough. Scaling it down or tilting it may make it fit."
   },
   "ownerControls": {
     "needsYes": "This one needs a yes",

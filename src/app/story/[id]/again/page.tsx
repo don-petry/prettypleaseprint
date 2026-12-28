@@ -8,6 +8,7 @@ import { availableCatalog } from "@/lib/catalog-data";
 import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { getClientMessages } from "@/i18n/server";
 import { AppHeader } from "@/components/app-header";
+import { FitWarning } from "@/components/fit-warning";
 import { Kicker, Notice } from "@/components/ui";
 import { UploadForm } from "@/app/upload/upload-form";
 
@@ -63,6 +64,7 @@ export default async function PrintAgainPage({
           <p className="m-0 mb-[26.4px] text-[16.5px] leading-[1.5] text-ink-2 text-pretty">
             {t("again.lead", { ref })}
           </p>
+          <FitWarning story={story} />
         </div>
         {catalog.length > 0 ? (
           // The same form as /upload, with the same words (CLIENT_GROUPS.upload).

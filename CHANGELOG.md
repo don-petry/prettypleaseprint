@@ -25,6 +25,16 @@ Notable changes. Every entry names a released version; deployments pin
   `reason`. The requester reads it on the ticket, in the Activity panel and in
   the email. Leaving it out, or sending no body, declines as before. One
   migration adds a nullable column.
+- **A warning when a model does not fit the printer.** The owner gives the
+  width, depth and height it can take under **Settings**, or `BUILD_VOLUME`
+  pins them from the environment. A ticket whose model is larger then names
+  each dimension that is too large and says whether turning it 90° on the
+  plate would help — to the requester as soon as the request is sent, and
+  before *Print again*. Nothing is refused, and with no size set nothing
+  changes. The measured size is now stored as numbers, and is `file.sizeMm` in
+  the API; tickets from before have none and show no warning. One additive
+  migration; the previous image runs on top of it. See
+  [The size of the printer](docs/deployment.md#the-size-of-the-printer).
 
 ### Changed
 

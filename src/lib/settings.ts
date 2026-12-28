@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { offeredLocales, warnOnce } from "@/i18n/catalogue";
 import { SOURCE_LOCALE, type Locale } from "@/i18n/locales";
+import { BuildVolumeInput, parseBuildVolume, toBuildVolume, type BuildVolume } from "@/lib/build-volume";
 import { db } from "@/lib/db";
 import { IMPORT_SOURCES, enabledSources, type ImportSource } from "@/lib/import-source";
 
@@ -38,6 +39,10 @@ import { IMPORT_SOURCES, enabledSources, type ImportSource } from "@/lib/import-
  *                    in the log, and the field stays locked — English applies,
  *                    as it did, rather than a row the page could not show as
  *                    in force.
+ *   BUILD_VOLUME     set if present and not blank. One that is not three
+ *                    sizes is ignored the same way — one line in the log, the
+ *                    field locked, no model checked — because it only ever
+ *                    decides whether a warning is shown.
  *
  * Read per call, from the database, with no cache in between: a save applies
  * on the very next request without a restart, and there is no second copy to
@@ -113,13 +118,14 @@ export const SettingsInput = z
     importSources: ImportSources,
     mailFromName: DisplayName.nullable(),
     defaultLocale: OfferedLocale.nullable(),
+    buildVolume: BuildVolumeInput,
   })
   .partial()
   .strict();
 export type SettingsInput = z.infer<typeof SettingsInput>;
 
 export type SettingKey = keyof z.infer<typeof SettingsInput>;
-export const SETTING_KEYS: readonly SettingKey[] = ["passkeyRpName", "importSources", "mailFromName", "defaultLocale"];
+export const SETTING_KEYS: readonly SettingKey[] = ["passkeyRpName", "importSources", "mailFromName", "defaultLocale", "buildVolume"];
 
 export type Source = "env" | "db" | "default";
 export type Effective<T> = { value: T; source: Source; envVar: string };
@@ -137,6 +143,8 @@ export type EffectiveSettings = {
    * `null`: English, the built-in default.
    */
   defaultLocale: Effective<Locale | null>;
+  /** What the printer can take. `null`: not set, and no model is checked. */
+  buildVolume: Effective<BuildVolume | null>;
 };
 
 export type MailSender =
@@ -152,9 +160,13 @@ export type SettingsRow = {
   mailFromName: string | null;
   /** Optional so a row from before the field was read (or a test's) still types. */
   defaultLocale?: string | null;
+  /** Width, depth, height; empty when not set. Optional for the same reason. */
+  buildVolume?: number[];
 } | null;
 
 type Env = Record<string, string | undefined>;
+
+const warnedVolumes = new Set<string>();
 
 /** The stored value if it passes the schema, otherwise nothing (and a log line). */
 function stored<T>(schema: z.ZodType<T>, value: unknown, field: string): T | undefined {
@@ -294,7 +306,26 @@ export function resolveSettings(
         : { value: null, source: "default", envVar: "DEFAULT_LOCALE" };
   }
 
-  return { passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale };
+  // --- what the printer can take. Unset, no model is compared with anything.
+  const volumeEnv = env.BUILD_VOLUME?.trim();
+  let buildVolume: Effective<BuildVolume | null>;
+  if (volumeEnv) {
+    const value = parseBuildVolume(volumeEnv);
+    // Once per value: this is read on every page.
+    if (!value && !warnedVolumes.has(volumeEnv)) {
+      warnedVolumes.add(volumeEnv);
+      console.error(
+        `[settings] BUILD_VOLUME="${volumeEnv}" is ignored: it is not width x depth x height in millimetres, ` +
+          'like "220x220x250". No model is checked against it.',
+      );
+    }
+    buildVolume = { value, source: "env", envVar: "BUILD_VOLUME" };
+  } else {
+    const value = toBuildVolume(stored(BuildVolumeInput, row?.buildVolume, "buildVolume"));
+    buildVolume = { value, source: value ? "db" : "default", envVar: "BUILD_VOLUME" };
+  }
+
+  return { passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale, buildVolume };
 }
 
 /** Prisma's "the table does not exist" and "the column does not exist". */
@@ -316,7 +347,7 @@ export async function effectiveSettings(): Promise<EffectiveSettings> {
   try {
     row = await db.instanceSettings.findUnique({
       where: { id: SETTINGS_ID },
-      select: { passkeyRpName: true, importSources: true, mailFromName: true, defaultLocale: true },
+      select: { passkeyRpName: true, importSources: true, mailFromName: true, defaultLocale: true, buildVolume: true },
     });
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;

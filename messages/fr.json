@@ -266,10 +266,12 @@
     "none": "aucun",
     "noName": "pas de nom",
     "builtInLanguage": "anglais, la langue de base",
+    "notSet": "non renseigné",
     "fields": {
       "passkeyRpName": "nom des clés d’accès",
       "mailFromName": "nom de l’expéditeur",
       "defaultLocale": "langue par défaut",
+      "buildVolume": "volume d’impression",
       "importSources": "importer depuis"
     }
   },
@@ -297,6 +299,13 @@
         "help": "Pour un visiteur dont le navigateur ne demande aucune des langues de l’application, et pour le courrier de qui n’en a pas choisi sur sa page — invitations comprises. Chacun peut toujours choisir la sienne.",
         "builtIn": "Anglais, la langue de base"
       },
+      "buildVolume": {
+        "label": "Ce que l’imprimante peut accueillir",
+        "width": "Largeur (mm)",
+        "depth": "Profondeur (mm)",
+        "height": "Hauteur (mm)",
+        "help": "Un ticket signale alors un modèle plus grand que cela, et si le tourner sur le plateau suffirait. Ce n’est qu’un avertissement : rien n’est refusé. Laissez les trois champs vides pour ne rien vérifier."
+      },
       "importSources": {
         "label": "Importer depuis un lien",
         "option": "Permettre de coller un lien {source} au lieu d’envoyer un fichier",
@@ -313,6 +322,7 @@
       "invalid": "{field} : impossible de l’enregistrer ainsi. 64 caractères au plus, sur une seule ligne, sans \" < > \\ ni caractères de mise en forme invisibles. Rien n’a été enregistré.",
       "invalidSources": "Ce n’est pas un site depuis lequel l’application sait importer. Rien n’a été enregistré.",
       "invalidLocale": "Ce n’est pas une langue que l’application connaît. Rien n’a été enregistré.",
+      "invalidVolume": "Ce n’est pas une taille d’imprimante : donnez la largeur, la profondeur et la hauteur en millimètres, chacune de 1 à {max}, ou laissez les trois champs vides. Rien n’a été enregistré.",
       "unknown": "Ce formulaire nommait un réglage que cette page n’a pas. Rien n’a été enregistré.",
       "aField": "Un réglage"
     },
@@ -420,6 +430,14 @@
       "cleared": "fait",
       "waiting": "à venir"
     }
+  },
+  "fit": {
+    "lead": "Tel qu’il est posé dans le fichier, ce modèle est plus grand que ce que l’imprimante peut accueillir :",
+    "width": "Il fait {size, number} mm de large ; l’imprimante accepte {limit, number} mm.",
+    "depth": "Il fait {size, number} mm de profondeur ; l’imprimante accepte {limit, number} mm.",
+    "height": "Il fait {size, number} mm de haut ; l’imprimante accepte {limit, number} mm.",
+    "turn": "Tourné de 90° sur le plateau, il tient.",
+    "otherwise": "Le tourner de 90° sur le plateau ne suffit pas. Le réduire ou l’incliner peut le faire tenir."
   },
   "ownerControls": {
     "needsYes": "Celui-ci attend un oui",

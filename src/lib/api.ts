@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 import { currentUser } from "@/lib/authz";
+import { storedSize } from "@/lib/build-volume";
 import { storyRef, type Actor } from "@/lib/scope";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
 import { trustedSourceLink } from "@/lib/import-source";
@@ -193,6 +194,7 @@ export function storyResource(story: StoryRow) {
       size: story.fileSize,
       mimeType: story.mimeType,
       dims: story.dims,
+      sizeMm: storedSize(story),
       url: `/api/models/${story.id}`,
     },
     // Where the model was imported from, or null for an upload. Passed through

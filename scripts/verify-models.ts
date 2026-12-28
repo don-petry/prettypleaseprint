@@ -4,8 +4,9 @@
  *
  *   npm run verify:models
  *
- * No server and no database — this exercises `src/lib/models.ts` directly, so
- * it runs in under a second and can sit in a pre-commit hook.
+ * No server and no database — this exercises `src/lib/models.ts` directly, and
+ * the rule in `src/lib/build-volume.ts` that holds a measured size to the
+ * printer's, so it runs in under a second and can sit in a pre-commit hook.
  */
 import { zipSync, zlibSync } from "fflate";
 import {
@@ -15,6 +16,7 @@ import {
   MAX_BYTES,
   type Rejection,
 } from "../src/lib/models";
+import { checkFit, parseBuildVolume, sizeColumns, storedSize, toBuildVolume } from "../src/lib/build-volume";
 
 let passed = 0;
 const failures: string[] = [];
@@ -263,6 +265,49 @@ const bombResult = inspectModel("bomb.3mf", bomb);
 const elapsed = Date.now() - t0;
 check("a zip bomb is refused", !bombResult.ok, why(bombResult));
 check("and refused quickly, without inflating it", elapsed < 4000, `took ${elapsed}ms`);
+
+section("does it fit the printer?");
+
+const plate = { width: 218, depth: 118, height: 220 };
+const over = (x: number, y: number, z: number, v = plate) =>
+  checkFit({ x, y, z }, v)?.over.map((d) => d.dimension).join() ?? "fits";
+const turned = (x: number, y: number, z: number) => checkFit({ x, y, z }, plate)?.fitsTurned;
+
+check("a model inside the volume fits", over(100, 100, 100) === "fits");
+check("exactly the volume fits", over(218, 118, 220) === "fits");
+check("a tenth of a millimetre over does not", over(218, 118.1, 220) === "depth");
+check("each dimension is named, and only those that are too large",
+      over(219, 100, 100) === "width" && over(100, 129, 100) === "depth" && over(100, 100, 221) === "height" &&
+      over(300, 300, 300) === "width,depth,height");
+const deep = checkFit({ x: 100, y: 129.4, z: 50 }, plate);
+check("with its measured size and the printer's", deep?.over[0]?.size === 129.4 && deep.over[0].limit === 118,
+      JSON.stringify(deep));
+check("a deep model that fits across the plate is said to", turned(100, 129, 50) === true);
+check("turned to exactly the volume fits too", turned(118, 218, 220) === true);
+check("turning does not help one too large both ways", turned(129, 129, 50) === false);
+check("nor one that is too tall, whatever its base", turned(100, 129, 221) === false && turned(50, 50, 221) === false);
+check("the volume is held to the precision sizes are measured in, so an exact fit is one",
+      over(100, 118.4, 100, { ...plate, depth: 118.37 }) === "fits" &&
+      over(100, 118.5, 100, { ...plate, depth: 118.37 }) === "depth");
+const exact = ok(inspectModel("exact.stl", binaryStl(218, 118.37, 220)));
+check("…measured from a real file", !!exact && checkFit(exact.size, { ...plate, depth: 118.37 }) === null,
+      JSON.stringify(exact?.size));
+check("with no volume, or no size, there is nothing to say",
+      checkFit({ x: 999, y: 999, z: 999 }, null) === null && checkFit(null, plate) === null);
+
+const roundTrip = storedSize(sizeColumns({ x: 129.4, y: 22, z: 8.9 }));
+check("a size goes through the ticket's columns unrounded",
+      JSON.stringify(roundTrip) === JSON.stringify({ x: 129.4, y: 22, z: 8.9 }), JSON.stringify(roundTrip));
+check("a ticket without all three has no size", storedSize({ sizeX: 10, sizeY: null, sizeZ: 10 }) === null);
+check("a box that is not finite is stored as unmeasured",
+      storedSize(sizeColumns({ x: Infinity, y: 1, z: 1 })) === null && storedSize(sizeColumns({ x: 1, y: NaN, z: 1 })) === null);
+
+check("a volume is written width x depth x height",
+      JSON.stringify(parseBuildVolume("218.5x118 × 220")) === JSON.stringify({ width: 218.5, depth: 118, height: 220 }));
+for (const bad of ["", "220", "220x220", "220x220x220x220", "220x220x", "220x220x0", "-1x220x220", "220x220xtall", "220x220x99999"]) {
+  check(`${JSON.stringify(bad)} is not a volume`, parseBuildVolume(bad) === null);
+}
+check("nothing stored is no volume", toBuildVolume([]) === null && toBuildVolume(null) === null);
 
 section("presentation helpers");
 

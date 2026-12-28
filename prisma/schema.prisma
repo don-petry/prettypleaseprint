@@ -359,6 +359,13 @@ model Story {
   // definition of done rules out claiming to know what the printer will do.
   // A real slicer integration would add one back — see src/lib/models.ts.
   dims String?
+  /// The same box in millimetres, to a tenth, as numbers: x is the width, y the
+  /// depth, z the height, as the file lies. All three or none — null on tickets
+  /// from before they were stored, and never worked out from `dims`, which is
+  /// rounded for reading. See src/lib/build-volume.ts.
+  sizeX Float?
+  sizeY Float?
+  sizeZ Float?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -544,6 +551,9 @@ model Benefit {
 /// from messages/, or NULL for English. `defaultTheme` and `defaultSlicer` are
 /// held for #105 and #102, so those can read an instance default without a
 /// migration of their own; nothing writes or reads them yet.
+///
+/// `buildVolume` is width, depth, height in millimetres, or empty for "not
+/// set", in which case no model is checked against it.
 model InstanceSettings {
   id            String   @id @default("instance")
   passkeyRpName String?
@@ -552,6 +562,7 @@ model InstanceSettings {
   defaultLocale String?
   defaultTheme  String?
   defaultSlicer String?
+  buildVolume   Float[]  @default([])
   updatedAt     DateTime @updatedAt
 
   @@map("instanceSettings")
