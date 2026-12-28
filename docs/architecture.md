@@ -349,8 +349,8 @@ it.** No second auth stack and no table of its own: a linked identity is an
 
 | File | What it holds |
 | --- | --- |
-| [`src/lib/auth-methods.ts`](../src/lib/auth-methods.ts) | Pure configuration and rules: which methods are on (`authMethods`), the provider's settings (`oidcConfig`), who may be given an account (`mayProvision`), which endpoints are closed (`disabledAuthPaths`). No request, no database — so `verify:sso` checks them in every mode. |
-| [`src/lib/oidc-flow.ts`](../src/lib/oidc-flow.ts) | What the plugin does not check: the discovery document (`discoveryProblems`, `currentDiscovery`), the issuer-and-subject key (`ssoAccountId`, `normalIssuer`), how long ago somebody authenticated (`authTimeVerdict`, `ssoAuthenticatedAt`), the profile step that replaces the plugin's (`ssoProfile`), and the one answer for an unverified address (`sameAnswerForUnverified`). |
+| [`src/lib/auth-methods.ts`](../src/lib/auth-methods.ts) | Pure configuration and rules: which methods are on (`authMethods`), the provider's settings (`oidcConfig`), who may be given an account (`mayProvision`), what `/reauth` offers somebody (`reauthWays`), which endpoints are closed (`disabledAuthPaths`). No request, no database — so `verify:sso` checks them in every mode. |
+| [`src/lib/oidc-flow.ts`](../src/lib/oidc-flow.ts) | What the plugin does not check: the discovery document (`discoveryProblems`, `currentDiscovery`), the issuer-and-subject key (`ssoAccountId`, `normalIssuer`), how long ago somebody authenticated (`authTimeVerdict`, `ssoAuthenticatedAt`), whether an answer confirms it is still them (`reauthVerdict`), the profile step that replaces the plugin's (`ssoProfile`), and the one answer for an unverified address (`sameAnswerForUnverified`). |
 | [`src/lib/auth.ts`](../src/lib/auth.ts) | Where both are wired into Better Auth: the plugin's configuration, `hooks.before` (closed paths, posted ID tokens, who may use `/link-social`, the per-sign-in discovery check, the re-authentication mark), `validateUserInfo` (the gate, and `linkRule` for linking), and the database hooks that drop tokens and date sessions. |
 
 The screens are thin: `SsoButton` (`src/components/sso-button.tsx`) on the
@@ -365,7 +365,9 @@ sign-in, invitation and `/reauth` pages; the owner's *Connect* and
 2. **`hooks.before`** refuses a closed path or a posted `idToken`, fetches the
    discovery document and checks it, and refuses with 503 if it fails. For a
    re-authentication it marks the flow in its server-side state and sets
-   `prompt=login` and `max_age=0` itself.
+   `prompt=login` and `max_age=0` itself. With `OIDC_CONFIRM_WITHOUT_AUTH_TIME`
+   it also records whose session asked, and on the way back reads whose session
+   the browser holds, for step 7.
 3. **The plugin** (after retrying discovery, if the start-up read failed)
    stores state, a PKCE verifier and a nonce, and answers with the
    provider's authorization URL. The browser goes there.
@@ -377,7 +379,7 @@ sign-in, invitation and `/reauth` pages; the owner's *Connect* and
    the PKCE verifier and the client secret, and verifies the ID token:
    signature, issuer, audience, expiry, nonce.
 7. **`ssoProfile`** holds the token's `iss` to `OIDC_ISSUER`, requires a
-   `sub`, applies the `auth_time` rule if the flow was marked, asks userinfo
+   `sub`, applies `reauthVerdict` if the flow was marked, asks userinfo
    only if the token has no address (and only about the same `sub`), and
    puts when the person authenticated into the request's store.
    `mapProfileToUser` keeps the address, a strict `email_verified` and a name,
@@ -767,6 +769,7 @@ scripts/
   verify-auth.ts         registration, sign-in and password reset
   verify-sso.ts          single sign-on, and everything a provider can get wrong
   passwords-off-probe.ts verify:sso's child process: the server side with AUTH_METHODS=oidc
+  provider-confirms-probe.ts verify:sso's other child: the auth endpoints with OIDC_CONFIRM_WITHOUT_AUTH_TIME=true
   verify-upload.ts       upload -> board -> ticket, and printing again
   verify-import.ts       a model from a link, and every way the far end can misbehave
   stubs/                 stand-ins for Printables, Thingiverse and an OIDC provider

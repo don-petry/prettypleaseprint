@@ -76,6 +76,15 @@ Notable changes. Every entry names a released version; deployments pin
   are told it was added for that person, and the person is told too. Off unless
   set; a shorter one stops the app with a log line that says so. No migration.
   See [A token for your own script](docs/deployment.md#a-token-for-your-own-script).
+- **Google, and other providers that send no `auth_time`, can confirm it is
+  you**, if the host says so. `OIDC_CONFIRM_WITHOUT_AUTH_TIME=true` lets an
+  admin who only ever signs in through the provider save settings, manage the
+  guest list and change roles, and lets the first admin connect it on `/me`.
+  **It is weaker**: the provider may answer from a session it already holds, so
+  it shows the browser is signed in there as them, not that somebody just typed
+  a password. Off unless set, and only in the environment. An old `auth_time`,
+  another person and another issuer are refused either way. No migration. See
+  [A provider that sends no `auth_time`](docs/deployment.md#a-provider-that-sends-no-auth_time).
 
 ### Changed
 
@@ -86,6 +95,9 @@ Notable changes. Every entry names a released version; deployments pin
   times on those screens follow the same choice. English is unchanged. What
   a server action says back, the API's refusals and the Activity panel stay
   English for now.
+- **"Is that still you?" offers only what somebody has.** The passkey button is
+  no longer shown to an admin with no passkey, and somebody with neither a
+  passkey nor a password is no longer told to use one.
 
 ### Fixed
 

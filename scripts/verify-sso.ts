@@ -23,8 +23,9 @@
  * DESTRUCTIVE: wipes users, stories and invites. Development database only.
  */
 import "./_env";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
 
 import { db } from "../src/lib/db";
 import {
@@ -33,6 +34,7 @@ import {
   disabledAuthPaths,
   mayProvision,
   oidcConfig,
+  reauthWays,
 } from "../src/lib/auth-methods";
 import {
   CLOCK_SKEW_SECONDS,
@@ -41,6 +43,7 @@ import {
   normalIssuer,
   discoveryProblems,
   ssoAccountId,
+  reauthVerdict,
   ssoAuthenticatedAt,
 } from "../src/lib/oidc-flow";
 import { FRESH_AUTH_SECONDS } from "../src/lib/auth-rules";
@@ -84,8 +87,8 @@ class Browser {
     this.store(r);
     return r;
   }
-  post(path: string, body: unknown) {
-    return this.raw(APP + path, {
+  post(path: string, body: unknown, app = APP) {
+    return this.raw(app + path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -102,8 +105,8 @@ type Person = {
   session_age?: number; ignores_prompt?: boolean; no_auth_time?: boolean; clock_offset?: number;
   userinfo_only?: boolean; userinfo_sub?: string;
 };
-const setPeople = (people: Person[]) =>
-  fetch(`${STUB}/_people`, { method: "POST", body: JSON.stringify(people) });
+const setPeople = (people: Person[], stub = STUB) =>
+  fetch(`${stub}/_people`, { method: "POST", body: JSON.stringify(people) });
 
 type Outcome = {
   /** Where the app sent the browser once the provider had answered. */
@@ -125,28 +128,36 @@ type Outcome = {
  */
 async function sso(
   as: string, browser = new Browser(), callbackURL = "/board",
-  { reauth = false }: { reauth?: boolean } = {},
+  { reauth = false, app = APP, stub = STUB, body: forged = {}, finishIn = browser }: {
+    reauth?: boolean;
+    /** Where the auth endpoints and the provider are, when not the stack's. */
+    app?: string; stub?: string;
+    /** More to put in the request that starts the flow. */
+    body?: Record<string, unknown>;
+    /** The browser the provider sends back, when not the one that started. */
+    finishIn?: Browser;
+  } = {},
 ): Promise<Outcome> {
   // Every run of this suite comes from one address, and the limiter counts by
   // address. It is not what is under test here; `verify:auth` owns that.
   await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
   // What the button on /reauth sends (src/components/sso-button.tsx).
-  const start = await browser.post("/api/auth/sign-in/social", reauth
+  const start = await browser.post("/api/auth/sign-in/social", { ...(reauth
     ? { provider: "oidc", callbackURL, errorCallbackURL: `/reauth?next=${encodeURIComponent(callbackURL)}`, additionalData: { reauth: true } }
-    : { provider: "oidc", callbackURL, errorCallbackURL: "/signin" });
+    : { provider: "oidc", callbackURL, errorCallbackURL: "/signin" }), ...forged }, app);
   const body = await start.json().catch(() => ({}));
   if (!body.url) throw new Error(`the app would not start the flow: ${start.status} ${JSON.stringify(body)}`);
 
   const authorize = new URL(body.url);
   // The app knows the provider by its name on the compose network; this
   // machine reaches it on a published port. Same server, two addresses.
-  const viaHost = new URL(authorize.pathname + authorize.search, STUB);
+  const viaHost = new URL(authorize.pathname + authorize.search, stub);
   viaHost.searchParams.set("as", as);
   const idp = await fetch(viaHost, { redirect: "manual" });
   const callback = idp.headers.get("location");
   if (!callback) throw new Error(`the stand-in did not redirect back: ${idp.status} ${(await idp.text()).slice(0, 200)}`);
 
-  const done = await browser.raw(callback);
+  const done = await finishIn.raw(callback.replace(APP, app));
   const landed = done.headers.get("location") ?? `(${done.status}, no redirect)`;
   const error = landed.includes("error=") ? new URL(landed, APP).searchParams.get("error") : null;
   return { landed, error, browser, callback, authorize };
@@ -171,6 +182,28 @@ async function invite(email: string, adminId: string) {
 }
 const setDiscovery = (overrides: Record<string, unknown>) =>
   fetch(`${STUB}/_discovery`, { method: "POST", body: JSON.stringify(overrides) });
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const s = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => resolve(port));
+    });
+  });
+/** Start a child and wait for `ready` on its output; whatever it said if it never comes. */
+const raise = (command: string, args: string[], env: Record<string, string>, ready: string) =>
+  new Promise<ChildProcess>((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let said = "";
+    const fail = (why: string) => { child.kill(); reject(new Error(`${args.at(-1)} ${why}:\n${said}`)); };
+    const timer = setTimeout(() => fail("did not start"), 60_000);
+    const hear = (chunk: Buffer) => {
+      said += chunk;
+      if (said.includes(ready)) { clearTimeout(timer); resolve(child); }
+    };
+    child.stdout.on("data", hear);
+    child.stderr.on("data", hear);
+    child.once("exit", (code) => { clearTimeout(timer); fail(`exited with ${code}`); });
+  });
 const userByEmail = (email: string) => db.user.findUnique({ where: { email }, include: { accounts: true } });
 const lastAudit = (action: string, subject: string) =>
   db.auditEvent.findFirst({ where: { action, subject }, orderBy: { at: "desc" } });
@@ -230,6 +263,14 @@ async function main() {
         throws(() => oidcConfig({ ...full, OIDC_SIGNUP: "opne" })).includes("OIDC_SIGNUP"));
   check("and so is a misspelt prompt", throws(() => oidcConfig({ ...full, OIDC_PROMPT: "always" })).includes("OIDC_PROMPT"));
   check("open sign-up has to be asked for by name", oidcConfig({ ...full, OIDC_SIGNUP: "open" })?.signup === "open");
+
+  check("a provider that does not say when somebody signed in confirms nothing unless a host says it may",
+        cfg?.confirmsWithoutAuthTime === false &&
+        oidcConfig({ ...full, OIDC_CONFIRM_WITHOUT_AUTH_TIME: " " })?.confirmsWithoutAuthTime === false &&
+        oidcConfig({ ...full, OIDC_CONFIRM_WITHOUT_AUTH_TIME: "false" })?.confirmsWithoutAuthTime === false);
+  check("which takes the word true", oidcConfig({ ...full, OIDC_CONFIRM_WITHOUT_AUTH_TIME: "true" })?.confirmsWithoutAuthTime === true);
+  check("and anything else is an error that names it",
+        ["yes", "1", "ture"].every((v) => throws(() => oidcConfig({ ...full, OIDC_CONFIRM_WITHOUT_AUTH_TIME: v })).includes("OIDC_CONFIRM_WITHOUT_AUTH_TIME")));
 
   section("who may be given an account");
 
@@ -340,6 +381,44 @@ async function main() {
   check("and without an auth_time it is too old to count as fresh",
         Date.now() - ssoAuthenticatedAt({ iat: nowS }, Date.now()).getTime() > FRESH_AUTH_SECONDS * 1000);
 
+  section("what confirms it is somebody, with the host's say-so and without");
+
+  const asks = (over: Partial<Parameters<typeof reauthVerdict>[0]>) => reauthVerdict({
+    claims: { iat: nowS }, nowSeconds: nowS, confirmsWithoutAuthTime: true, linking: false,
+    askedBy: "u1", signedInAs: "u1", identityOf: "u1", ...over,
+  });
+  check("off: no auth_time is no confirmation, whoever asked", asks({ confirmsWithoutAuthTime: false }) === "missing");
+  check("off: a fresh login is one, and nothing else is looked at",
+        asks({ confirmsWithoutAuthTime: false, claims: at(nowS, nowS - 5), askedBy: null, signedInAs: null, identityOf: null }) === "ok");
+  check("on: the same person, back from a trip they asked for", asks({}) === "ok");
+  check("on: an old auth_time is still refused", asks({ claims: at(nowS, nowS - 3600) }) === "stale");
+  check("on: and so is one that is not a number, or is null",
+        asks({ claims: at(nowS, "1700000000") }) === "stale" && asks({ claims: at(nowS, null) }) === "stale");
+  check("on: and a token with no auth_time that was not issued around now",
+        asks({ claims: { iat: nowS - CLOCK_SKEW_SECONDS - 60 } }) === "stale" && asks({ claims: {} }) === "stale");
+  check("on: a trip nobody signed in asked for confirms nothing", asks({ askedBy: null }) === "not_asked" && asks({ askedBy: null, signedInAs: null }) === "not_asked");
+  check("on: nor one that ends in a browser signed in as somebody else, or as nobody",
+        asks({ signedInAs: "u2" }) === "not_asked" && asks({ signedInAs: null }) === "not_asked");
+  check("on: nor one answered by somebody else's identity, or by nobody's",
+        asks({ identityOf: "u2" }) === "other_person" && asks({ identityOf: null }) === "other_person");
+  check("on: those hold for a dated answer too", asks({ claims: at(nowS, nowS), identityOf: "u2" }) === "other_person");
+  check("on: connecting takes an identity that opens nothing yet, and not one that opens another account",
+        asks({ linking: true, identityOf: null }) === "ok" && asks({ linking: true, identityOf: "u2" }) === "other_person" &&
+        asks({ linking: true, identityOf: null, signedInAs: "u2" }) === "not_asked");
+
+  const ways = (over: Partial<Parameters<typeof reauthWays>[0]>) => {
+    const w = reauthWays({ local: true, sso: { confirmsWithoutAuthTime: false }, admin: true, connected: true, hasPassword: false, hasPasskey: false, ...over });
+    return (["sso", "passkey", "password"] as const).filter((k) => w[k]).join(",");
+  };
+  check("an admin with nothing but the provider is offered the provider, and no password or passkey they do not have",
+        ways({}) === "sso" && ways({ sso: { confirmsWithoutAuthTime: true } }) === "sso", ways({}));
+  check("one with all three is offered all three", ways({ hasPassword: true, hasPasskey: true }) === "sso,passkey,password");
+  check("one who has not connected it is not offered it", ways({ connected: false, hasPassword: true }) === "password");
+  check("a member who has not connected it is, except where only the connected identity counts",
+        ways({ admin: false, connected: false }) === "sso" &&
+        ways({ admin: false, connected: false, hasPassword: true, sso: { confirmsWithoutAuthTime: true } }) === "password");
+  check("and with passwords off, only the provider is", ways({ local: false, hasPassword: true, hasPasskey: true }) === "sso");
+
   // ── against the running app ──────────────────────────────────────────────
   section("setup");
 
@@ -359,7 +438,9 @@ async function main() {
   await db.verification.deleteMany();
   await db.session.deleteMany();
   await db.invite.deleteMany();
-  await db.user.deleteMany({ where: { role: "client" } });
+  // The second admin this suite makes, should an earlier run have stopped
+  // before taking her away again.
+  await db.user.deleteMany({ where: { OR: [{ role: "client" }, { email: "gwen@office.example" }] } });
 
   const admin = await db.user.findFirst({ where: { role: "admin" } });
   if (!admin) throw new Error("No admin — run npm run db:seed");
@@ -660,6 +741,16 @@ async function main() {
         startUrl !== undefined && (await ownerLinks()) === 0 && /error=/.test(swappedOut?.landed ?? ""),
         `${startRes.status} ${swappedOut?.landed}`);
 
+  // The stack leaves OIDC_CONFIRM_WITHOUT_AUTH_TIME off.
+  await setPeople([...people, { key: "owner-undated", sub: "sub-owner", email: admin.email, email_verified: true, no_auth_time: true }]);
+  const undated = await deskSignIn();
+  await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
+  const undatedUrl = ((await (await undated.post("/api/auth/link-social",
+    { provider: "oidc", callbackURL: "/me?sso=connected", errorCallbackURL: "/me?sso=failed" })).json()) as { url: string }).url;
+  const undatedOut = await throughProvider(undated, undatedUrl, "owner-undated");
+  check("a provider that does not say when they signed in cannot be connected, unless the host has said it may",
+        /error=/.test(undatedOut.landed) && (await ownerLinks()) === 0, undatedOut.landed);
+
   await setDiscovery({ issuer: "https://somebody-else.example" });
   const whileDown = await deskSignIn();
   const downAction = actionIn(await (await whileDown.raw(`${APP}/me`)).text(), connectLabel);
@@ -943,6 +1034,158 @@ async function main() {
   check("a link to a provider this instance no longer uses does not count as connected",
         movedMe.includes("Not connected") && !movedMe.includes(`Connected to ${button}`), movedMe.slice(0, 300));
   await db.account.deleteMany({ where: { userId: admin.id, providerId: "oidc" } });
+
+  section("where the host lets the provider confirm without an auth_time");
+
+  // The stack leaves the setting off; its auth endpoints with it on are served
+  // by a child (scripts/provider-confirms-probe.ts), against a second stand-in
+  // that this machine and the child reach by the same name. The database and
+  // the secret are the stack's, so the stack's own pages judge the sessions.
+  const [stubPort, probePort] = [await freePort(), await freePort()];
+  const on = { app: `http://localhost:${probePort}`, stub: `http://localhost:${stubPort}` };
+  const children: ChildProcess[] = [];
+  try {
+    children.push(await raise("node", ["scripts/stubs/oidc-stub.mjs"], {
+      STUB_PORT: String(stubPort), STUB_ISSUER: on.stub, STUB_CLIENT_ID: "ppp", STUB_CLIENT_SECRET: "ppp-stub-secret",
+      STUB_REDIRECT_URIS: APP + OIDC_CALLBACK_PATH,
+    }, "oidc stand-in on"));
+    children.push(await raise("node", ["--import", "tsx", "--import", "./scripts/_server-only.mjs", "scripts/provider-confirms-probe.ts"], {
+      PROBE_PORT: String(probePort), BETTER_AUTH_URL: APP, AUTH_METHODS: "local,oidc", OIDC_ISSUER: on.stub, OIDC_CLIENT_ID: "ppp",
+      OIDC_CLIENT_SECRET: "ppp-stub-secret", OIDC_CONFIRM_WITHOUT_AUTH_TIME: "true",
+    }, "PROBE ready"));
+
+    const gwenAt: Person = { key: "gwen", email: "gwen@office.example", email_verified: true, name: "Gwen", no_auth_time: true };
+    const undatedPeople: Person[] = [
+      gwenAt,
+      { ...gwenAt, key: "gwen-old", sub: "sub-gwen", no_auth_time: false, session_age: 3600, ignores_prompt: true },
+      { ...gwenAt, key: "gwen-elsewhere", sub: "sub-gwen", fault: "wrong_issuer" },
+      { ...gwenAt, key: "gwen-twin", sub: "sub-twin" },
+      { key: "hugo", email: "hugo@office.example", email_verified: true, name: "Hugo", no_auth_time: true },
+      { key: "ines", email: "ines@office.example", email_verified: true, name: "Ines", no_auth_time: true },
+      { key: "owner", email: admin.email, email_verified: true, name: "Owner", no_auth_time: true },
+      { key: "owner-old", sub: "sub-owner", email: admin.email, email_verified: true, session_age: 3600, ignores_prompt: true },
+      { key: "owner-hugo", sub: "sub-hugo", email: admin.email, email_verified: true, no_auth_time: true },
+    ];
+    await setPeople(undatedPeople, on.stub);
+    for (const email of ["gwen@office.example", "hugo@office.example", "ines@office.example"]) await invite(email, admin.id);
+
+    // An admin the way one comes to be here: a member first, through the
+    // provider, with no username, no password and no passkey.
+    const joined = await sso("gwen", new Browser(), "/board", on);
+    const gwen = (await userByEmail("gwen@office.example"))!;
+    await db.user.update({ where: { id: gwen.id }, data: { role: "admin" } });
+    check("somebody who signs in through it has an account, and no password or passkey",
+          joined.landed === "/board" && gwen.username === null && !gwen.accounts.some((a) => a.providerId === "credential") &&
+          (await db.passkey.count({ where: { userId: gwen.id } })) === 0, joined.landed);
+    const sessionsOf = (userId: string) => db.session.count({ where: { userId } });
+
+    /** Send the settings form back as it came, and say where that led. */
+    const saveSettings = async (b: Browser) => {
+      const html = await (await b.raw(`${APP}/admin/settings`)).text();
+      const formHtml = (html.match(/<form\b[\s\S]*?<\/form>/g) ?? []).find((f) => f.includes('name="fields"')) ?? "";
+      const fd = new FormData();
+      for (const tag of formHtml.match(/<input\b[^>]*>/g) ?? []) {
+        const name = /name="([^"]*)"/.exec(tag)?.[1];
+        if (name && !tag.includes('type="checkbox"')) fd.append(name, /value="([^"]*)"/.exec(tag)?.[1] ?? "");
+      }
+      return (await b.raw(`${APP}/admin/settings`, { method: "POST", body: fd })).headers.get("location") ?? "";
+    };
+
+    const gwenB = (await sso("gwen", new Browser(), "/board", on)).browser;
+    check("an ordinary sign-in is still not fresh by itself",
+          gwenB.signedIn && !(await passes(gwenB)) && (await saveSettings(gwenB)).startsWith("/reauth?"), await saveSettings(gwenB));
+
+    const refusedAs = async (as: string, why: string) => {
+      const before = await db.session.count();
+      const out = await sso(as, gwenB, "/admin/invites", { ...on, reauth: true });
+      check(why, out.landed.startsWith("/reauth?") && out.error !== null && (await db.session.count()) === before && !(await passes(gwenB)),
+            out.landed);
+    };
+    const hugoB = (await sso("hugo", new Browser(), "/board", on)).browser;
+    const hugo = (await userByEmail("hugo@office.example"))!;
+    await refusedAs("gwen-old", "a confirmation that comes back with an old auth_time is still refused");
+    await refusedAs("gwen-elsewhere", "and one issued by somebody else");
+    await refusedAs("hugo", "and one answered by another member — who is not signed in by it either");
+    await refusedAs("gwen-twin", "and one answered by another identity with the same address");
+    await refusedAs("ines", "and one answered by somebody invited, who gets no account by it");
+    check("…none", (await userByEmail("ines@office.example")) === null);
+
+    section("a request made by hand gains nothing by it");
+
+    const gwenSessions = await sessionsOf(gwen.id);
+    const forgedContext = { pppReauth: true, pppReauthUser: gwen.id };
+    const cold = await sso("gwen", new Browser(), "/admin/invites", { ...on, reauth: true });
+    check("asking to confirm with nobody signed in confirms nothing, and signs nobody in",
+          cold.error !== null && !cold.browser.signedIn && (await sessionsOf(gwen.id)) === gwenSessions, cold.landed);
+    const named = await sso("gwen", new Browser(), "/admin/invites",
+                            { ...on, body: { additionalData: { reauth: true, serverContext: forgedContext, ...forgedContext } } });
+    check("nor does naming the account in the request", named.error !== null && !named.browser.signedIn, named.landed);
+    const claimed = await sso("gwen", new Browser(), "/board",
+                              { ...on, body: { additionalData: { serverContext: forgedContext, ...forgedContext } } });
+    check("nor calling an ordinary sign-in a confirmation: it signs in, and is not fresh",
+          claimed.browser.signedIn && !(await passes(claimed.browser)), claimed.landed);
+
+    /** `b`'s cookies for the flow, with `session`'s session — or none. */
+    const mixed = (b: Browser, session: Browser | null) => {
+      const m = new Browser();
+      for (const [k, v] of session?.jar ?? []) m.jar.set(k, v);
+      for (const [k, v] of b.jar) if (!k.includes("session")) m.jar.set(k, v);
+      return m;
+    };
+    for (const [session, why] of [[hugoB, "signed in as somebody else"], [null, "signed in as nobody"]] as const) {
+      const before = await db.session.count();
+      // The flow's cookie is set when it starts, so the swap happens after.
+      const lazy = new Browser();
+      const starter = new Browser();
+      for (const [k, v] of gwenB.jar) starter.jar.set(k, v);
+      lazy.raw = async (url, init) => mixed(starter, session).raw(url, init);
+      const out = await sso("gwen", starter, "/admin/invites", { ...on, reauth: true, finishIn: lazy });
+      check(`a confirmation finished in a browser ${why} is refused`, out.error !== null && (await db.session.count()) === before, out.landed);
+    }
+
+    section("and the person themselves can confirm");
+
+    const back = await sso("gwen", gwenB, "/admin/invites", { ...on, reauth: true });
+    check("an admin with only the provider confirms through it",
+          back.landed === "/admin/invites" && (await passes(gwenB)), back.landed);
+    check("having been sent with prompt=login and max_age=0 all the same",
+          back.authorize.searchParams.get("prompt") === "login" && back.authorize.searchParams.get("max_age") === "0");
+    const saved = await saveSettings(gwenB);
+    check("and saves the settings", saved.startsWith("/admin/settings?result="), saved);
+    check("and has the guest list", (await gwenB.raw(`${APP}/admin/invites`)).status === 200);
+    await db.session.updateMany({ where: { userId: gwen.id }, data: { createdAt: ago(30) } });
+    check("until that is half an hour old", !(await passes(gwenB)));
+
+    section("and the first admin can connect it");
+
+    const connect = async (as: string) => {
+      const b = await deskSignIn();
+      await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
+      const start = await b.post("/api/auth/link-social",
+        { provider: "oidc", callbackURL: "/me?sso=connected", errorCallbackURL: "/me?sso=failed" }, on.app);
+      const { url } = (await start.json()) as { url: string };
+      const viaHost = new URL(url);
+      viaHost.searchParams.set("as", as);
+      const callback = (await fetch(viaHost, { redirect: "manual" })).headers.get("location")!;
+      return (await b.raw(callback.replace(APP, on.app))).headers.get("location") ?? "";
+    };
+    for (const [as, why] of [
+      ["owner-old", "not with an old auth_time"],
+      ["gwen", "not an identity with another address"],
+      ["owner-hugo", "not one that already opens somebody else's account"],
+    ] as const) {
+      const landed = await connect(as);
+      check(why, /error=/.test(landed) && (await ownerLinks()) === 0, landed);
+    }
+    const did = await connect("owner");
+    check("their own, though the provider does not say when they signed in", did === "/me?sso=connected" && (await ownerLinks()) === 1, did);
+    check("and Hugo's still opens Hugo's", (await db.account.count({ where: { userId: hugo.id, providerId: "oidc" } })) === 1);
+    await db.account.deleteMany({ where: { userId: admin.id, providerId: "oidc" } });
+  } finally {
+    for (const child of children) { child.removeAllListeners("exit"); child.kill(); }
+    // One admin again, as every other suite expects to find it.
+    await db.user.deleteMany({ where: { email: "gwen@office.example" } });
+  }
 
   section("with passwords off, the server refuses them too");
 

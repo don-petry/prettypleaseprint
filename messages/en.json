@@ -101,8 +101,10 @@
   "reauth": {
     "lead": "You are about to change who can get in. A password or a passkey confirms it is you at the keyboard and not a browser somebody left open.",
     "leadSso": "You are about to change who can get in. Signing in with {name} again confirms it is you at the keyboard and not a browser somebody left open.",
+    "leadSsoHeld": "You are about to change who can get in. Going to {name} and back confirms that this browser is still signed in there as you.",
     "withSso": "Confirm with {name}",
-    "ssoNotConfirmed": "Signing in again with {name} did not confirm it is you: it has to ask you to sign in there again, just now. Try again, or use a passkey or your password if you have one."
+    "ssoNotConfirmed": "Signing in again with {name} did not confirm it is you: it has to ask you to sign in there again, just now. Try again, or use a passkey or your password if you have one.",
+    "ssoNotConfirmedHeld": "{name} did not confirm it is you. Continue there with the account that is connected to yours here, and try again. A passkey or your password works too, if you have one."
   },
   "setPassword": {
     "ssoOnly": {

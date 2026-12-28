@@ -12,28 +12,30 @@ import { OrRule, SsoButton } from "@/components/sso-button";
  * without minting a session — and the gate reads the age of the session that
  * comes back. See `src/lib/reauth.ts`.
  *
- * The password is offered as well as the passkey, deliberately. Every account
- * has a password by construction and only some have a passkey, so gating these
- * actions on a passkey alone would leave an admin without one unable to revoke
- * access — a lockout on the most safety-critical control in the app.
+ * The password is offered as well as the passkey, deliberately. Not everybody
+ * with a password has a passkey, so gating these actions on a passkey alone
+ * would leave an admin without one unable to revoke access — a lockout on the
+ * most safety-critical control in the app.
  *
  * Single sign-on is a third path where it is on, and for somebody who has only
- * ever signed in that way it is the only one: they have no password to type.
- * It is exactly as strong as the provider's willingness to ask again — a
- * provider that waves through whoever holds its session confirms nothing. See
- * `OIDC_PROMPT` in `src/lib/auth-methods.ts`.
+ * ever signed in that way it is the only one: they have no password to type
+ * and no passkey to use, so they are shown neither. The page decides which of
+ * the three can work for this person (`reauthWays` in src/lib/auth-methods.ts).
  */
 export function ReauthForm({
   next,
   username,
   displayUsername,
-  local,
+  password: hasPassword,
+  passkey,
   ssoLabel,
 }: {
   next: string;
   username: string;
   displayUsername: string;
-  local: boolean;
+  /** Do they have a password to type here, and a passkey to use? */
+  password: boolean;
+  passkey: boolean;
   /** The single sign-on button's words, picked on the server; null when it is off. */
   ssoLabel: string | null;
 }) {
@@ -41,15 +43,12 @@ export function ReauthForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [passkeySupported, setPasskeySupported] = useState(false);
-  // Somebody who came in through single sign-on and never chose a username has
-  // no password to be asked for; showing them the box would be a dead end.
-  const hasPassword = local && username !== "";
 
   useEffect(() => {
-    if (local && typeof window !== "undefined" && window.PublicKeyCredential) {
+    if (passkey && typeof window !== "undefined" && window.PublicKeyCredential) {
       setPasskeySupported(true);
     }
-  }, [local]);
+  }, [passkey]);
 
   async function withPasskey() {
     setError(null);
@@ -91,7 +90,7 @@ export function ReauthForm({
         </>
       )}
 
-      {local && passkeySupported && (
+      {passkeySupported && (
         <>
           <Button
             type="button"

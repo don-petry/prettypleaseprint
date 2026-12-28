@@ -295,8 +295,8 @@ Withdrawing an unaccepted invitation is not gated — it only ever removes reach
 — and nor are `/admin/benefits` and `/admin/catalog`, which decide what the
 request form offers and grant nobody anything.
 
-`/reauth` offers both the passkey and the password on purpose. Every account
-has a password by construction and only some have a passkey, so requiring a
+`/reauth` offers both the passkey and the password on purpose, each to somebody
+who has one. Not everybody with a password has a passkey, so requiring a
 passkey would leave an admin without one unable to revoke access.
 Where single sign-on is on it offers the provider as well, held to a stricter
 rule than an ordinary sign-in — see
@@ -471,7 +471,8 @@ else is dropped:
 `/reauth` offers the provider's button wherever single sign-on is on — except
 to an owner who has not connected it, for whom it would be refused. For
 somebody who has only ever signed in through the provider it is the only
-option: they have no password to type.
+option: they have no password to type and no passkey to use, and are shown
+neither.
 
 The question `/reauth` asks is how old the current session is (see
 [Confirming it is still you](#confirming-it-is-still-you)). A sign-in through
@@ -494,6 +495,20 @@ two things make that question honest:
   on an hour-old session is an hour old here, so signing in again is not a way
   round the question; one with no usable `auth_time` is dated just past the
   five-minute window.
+
+**A provider that sends no `auth_time`** — Google, for one — can confirm nobody
+under that rule. A host can set `OIDC_CONFIRM_WITHOUT_AUTH_TIME=true`, and then
+a completed trip counts without one. It is weaker, and why it has to be chosen:
+the provider may answer from a session it holds, so it shows that the browser is
+signed in there as that person, not that anybody typed anything. What takes the
+claim's place is what this server knows and no request can say
+(`reauthVerdict`): the account that asked, read from its session when the flow
+starts and kept in the server's half of the state; that the browser which comes
+back is still signed in as that account; and that the identity which answered is
+the one that already opens it — or, on the owner's *Connect*, opens no other. An
+old or malformed `auth_time` is still refused. A sign-in nobody asked to be a
+confirmation is still dated just past the window. See
+[what it gives up](deployment.md#a-provider-that-sends-no-auth_time).
 
 `OIDC_PROMPT=login` makes the provider ask for credentials on ordinary sign-ins
 too, at the cost of the "single" in single sign-on. It is unset by default.
@@ -571,7 +586,9 @@ naming another issuer, a bare ID token handed out with no flow around it. The
 rules in `src/lib/auth-methods.ts` and `src/lib/oidc-flow.ts` are pure and are
 checked in every mode; a child process drives the server side with
 `AUTH_METHODS=oidc` (`scripts/passwords-off-probe.ts`), because the stack under
-test runs `local,oidc`.
+test runs `local,oidc`, and another serves the auth endpoints with
+`OIDC_CONFIRM_WITHOUT_AUTH_TIME=true` (`scripts/provider-confirms-probe.ts`),
+because the stack leaves it off.
 
 ### Other decisions worth knowing
 

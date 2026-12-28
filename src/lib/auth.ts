@@ -33,6 +33,7 @@ import {
 import { record } from "@/lib/audit";
 import {
   REAUTH_MARK,
+  REAUTH_USER,
   currentDiscovery,
   currentIssuerAccounts,
   sameIssuer,
@@ -235,6 +236,15 @@ export const auth = betterAuth({
         ctx.context.appName = (await effectiveSettings()).passkeyRpName.value;
       }
 
+      // Who is signed in in the browser the provider sent back, for the profile
+      // step to hold a confirmation to (`reauthVerdict`). Read here because
+      // that step is handed the provider's tokens and not the request.
+      if (oidc?.confirmsWithoutAuthTime && ctx.path.startsWith("/callback/")) {
+        const store = ssoRequest();
+        if (store) store.signedInAs = (await getSessionFromCtx(ctx))?.user.id;
+        return;
+      }
+
       const linking = ctx.path === "/link-social";
       if (ctx.path !== "/sign-in/social" && !linking) return;
       const body = (ctx.body ?? {}) as {
@@ -306,13 +316,17 @@ export const auth = betterAuth({
       // A re-authentication (src/app/reauth) asks the provider to make the
       // person sign in there again, whatever session it holds, and marks the
       // flow so the answer is held to that — see `ssoProfile`. The mark goes in
-      // the server's half of the state. Connecting the provider is always one.
+      // the server's half of the state, and so does the account that asked,
+      // where the host lets a trip to the provider confirm with no `auth_time`:
+      // it comes from the session, so a request with none asks for nobody, and
+      // the answer then confirms nothing. Connecting the provider is always one.
       // Anything else gets the configured `OIDC_PROMPT`, which the plugin adds
       // itself, and nothing more.
       const reauth = linking || body.additionalData?.reauth === true;
       const mutable = ctx.body as Record<string, unknown>;
       if (reauth) {
-        await addOAuthServerContext({ [REAUTH_MARK]: true });
+        const askedBy = oidc.confirmsWithoutAuthTime ? (await getSessionFromCtx(ctx))?.user.id : undefined;
+        await addOAuthServerContext({ [REAUTH_MARK]: true, ...(askedBy ? { [REAUTH_USER]: askedBy } : {}) });
         mutable.additionalParams = { prompt: "login", max_age: "0" };
       } else {
         delete mutable.additionalParams;

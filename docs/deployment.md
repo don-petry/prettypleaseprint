@@ -605,7 +605,7 @@ which are sent to its authorization endpoint.
 | `sub` | with the issuer, *is* the identity: links are filed under `<issuer>\|<sub>`. | Same. |
 | `email` | read on **every** sign-in, from the ID token — or, only when the ID token carries no address at all, from userinfo, whose `sub` must then be the token's. | "Your sign-on provider did not share an email address". With userinfo answering for another subject: "could not be verified". |
 | `email_verified` | must be the boolean `true` to open a new account, to link an existing member, and to connect the printer owner. Not asked again once an identity is linked. | "Your sign-on provider has not confirmed your email address". The string `"true"` counts as missing. If the ID token carries `email`, it must carry `email_verified` too: userinfo is asked only when the token has no address. |
-| `auth_time` and `iat` | date the session: it counts as having started `iat − auth_time` before now. Required for confirming it is you and for connecting the owner, where `auth_time` must be no more than **120 seconds** before `iat`. `iat` itself must be within **ten minutes** of this server's clock. | Signing in still works, but the session never counts as recent, so every action behind "confirm it is you" asks again — and confirming through the provider, and connecting the owner, are refused. |
+| `auth_time` and `iat` | date the session: it counts as having started `iat − auth_time` before now. Required for confirming it is you and for connecting the owner, where `auth_time` must be no more than **120 seconds** before `iat`. `iat` itself must be within **ten minutes** of this server's clock. | Signing in still works, but the session never counts as recent, so every action behind "confirm it is you" asks again — and confirming through the provider, and connecting the owner, are refused. [One setting](#a-provider-that-sends-no-auth_time) changes that for an absent `auth_time`, never for an old one. |
 | `name`, else `preferred_username` | names a **new** account. | The name on the invitation, else the part of the address before `@`. |
 | `picture`, `role`, `groups`, anything else | ignored. | — |
 
@@ -619,7 +619,9 @@ page asked for — and the answer counts only with an `auth_time` from just now.
 **So the provider has to honour a request to log somebody in again, and report
 when it did.** A provider that answers from the session it already holds
 reports an old `auth_time` and is refused; one that sends no `auth_time` cannot
-confirm anything. The owner's *Connect* button is the quickest test of both.
+confirm anything, unless you
+[say it may](#a-provider-that-sends-no-auth_time). The owner's *Connect* button
+is the quickest test of both.
 
 #### What has to be true at the provider
 
@@ -641,7 +643,8 @@ everything it can check; it cannot check these.
   them makes everyone a stranger.
 - **Its clock is right.** NTP is enough; ten minutes out and nothing it says
   about when somebody signed in is believed.
-- **It honours `prompt=login` / `max_age=0` and reports `auth_time`** — above.
+- **It honours `prompt=login` / `max_age=0` and reports `auth_time`** — above,
+  or [the setting for one that does not](#a-provider-that-sends-no-auth_time).
 - **You trust it as much as the app.** Once the printer owner connects it,
   whoever controls the owner's identity there can sign in as the owner.
 
@@ -673,11 +676,53 @@ latter.
   verified" flag and reports it as `email_verified`; make sure a user who
   changes their own address cannot keep it set, and that it is set only for
   addresses you trust.
+- **Google.** An OAuth client of type *Web application*, with the redirect URI
+  registered. The issuer is `https://accounts.google.com`. Signing in works as
+  it is; confirming it is you and connecting the owner need
+  [`OIDC_CONFIRM_WITHOUT_AUTH_TIME`](#a-provider-that-sends-no-auth_time).
 - **VoidAuth, or any other.** Everything in the three subsections above, in
   that provider's terms: a confidential client with `client_secret_post`, the
   one redirect URI, the three scopes, ID tokens signed with a published key and
   carrying `sub`, `email`, a boolean `email_verified`, `iat` and `auth_time`,
   and `prompt=login` honoured.
+
+#### A provider that sends no `auth_time`
+
+Google is the common one. Its documentation says that
+[it "does not support Google Account reauth requests"](https://developers.google.com/identity/siwg/security-bundle),
+and that `auth_time` is sent only to an app that is published, verified by
+Google, has *Session age claims* switched on and asks for it. Even then it is
+when that browser last signed in to Google, which may be weeks ago, and nothing
+here can make it recent. So an admin who has only Google can sign in, and approve and
+print, but is stopped at "Is that still you?" before saving settings or
+touching the guest list; and the owner cannot connect it on `/me`.
+
+```sh
+OIDC_CONFIRM_WITHOUT_AUTH_TIME="true"
+```
+
+With that set, going to the provider and back counts as confirming, and as
+connecting, when the ID token has no `auth_time`.
+
+**What it gives up.** The provider may answer from a session it already holds,
+without asking for anything. So confirming then shows *this browser is signed
+in to that account at the provider*, and no longer *somebody just typed a
+password*. Whoever has an unlocked device that is signed in there can confirm,
+and with that invite people, change who is an admin and change the settings. A
+copied session cookie is still not enough by itself. On shared machines, leave
+it off and give each admin a passkey or a password.
+
+**What it does not change.** Every check on the token stays. The trip has to
+have been started here by the person signed in, end in a browser still signed
+in as them, and be answered by the identity already connected to their account;
+an identity being connected needs the owner's own verified address. An
+`auth_time` that is there and old is still refused. An ordinary sign-in without
+`auth_time` is still not recent by itself: the first such action after signing in asks for one trip,
+which then holds for five minutes. Every confirmation is an `auth.signed_in` on
+the trail.
+
+It is read from the environment only, and is not on the Settings page. There is
+no migration; unset it and restart to go back.
 
 #### Turning it on
 
@@ -699,7 +744,8 @@ latter.
    sent to the provider, which has to ask you to sign in again — as
    `ADMIN_EMAIL`, with that address verified. Back on `/me` it says
    *Connected*. If this works, the provider honours `prompt=login`, reports
-   `auth_time` and verifies your address; if it does not, see
+   `auth_time` and verifies your address (or, with
+   `OIDC_CONFIRM_WITHOUT_AUTH_TIME`, at least the last); if it does not, see
    [troubleshooting](#when-a-sign-in-through-the-provider-fails) before going
    further.
 5. Sign out and sign back in with the button, to see the owner's account open.
@@ -721,6 +767,7 @@ latter.
 | `OIDC_NAME` | unset | What the screens call the provider: "Sign in with *the office login*", and *Continue with*, *Confirm with*, *Connect* on the invitation page, `/reauth` and `/me`. Unset, they say "single sign-on". It goes into those sentences as written, in every language the app speaks, so a proper name (*Authentik*, *Google*) reads better than a phrase in one language. |
 | `OIDC_SIGNUP` | `invite` | `invite`: a new account still needs a pending invitation for the verified address. `open`: anyone the provider signs in with a verified address gets a `client` account, invited or not — the invite-only rule is off for this door. |
 | `OIDC_PROMPT` | unset | `login`, `select_account` or `consent`, sent as `prompt` on an ordinary sign-in. `login` makes the provider ask for credentials every time, which is what a shared machine wants. Every ordinary sign-in sends exactly this — a request cannot replace it or add to it. Whether the provider then really asks is up to the provider; what decides whether a sign-in counts as recent is `auth_time`. Re-authentication and connecting always send `login` with `max_age=0`, whatever this says. |
+| `OIDC_CONFIRM_WITHOUT_AUTH_TIME` | unset | `true` lets a trip to the provider confirm it is you, and connect the owner, when its token has no `auth_time`. Weaker, and for providers such as Google: read [what it gives up](#a-provider-that-sends-no-auth_time). Unset, empty or `false`: refused. Anything else is an error naming the variable. |
 | `OIDC_ALLOW_INSECURE_ISSUER` | unset | `true` lets the issuer be plain `http://`. It exists for the test stand-in, which has no certificate. **Never set it on a deployed host.** |
 
 Every `OIDC_*` variable is ignored unless `AUTH_METHODS` includes `oidc`.
@@ -845,7 +892,8 @@ The sign-in page explains a failure in one of a few sentences, chosen from the
 | The provider's own error page, about the redirect URI | The redirect URI the app sent is not registered. | Register `<APP_URL>/api/auth/callback/oidc`, matching `APP_URL` exactly. |
 | The button: "Single sign-on could not be started…" | The discovery document could not be read, or failed the checks above; or the provider was skipped at start and the retry failed. | `single sign-on refused to start:` in the log says why. |
 | The button: "Too many attempts…" | Better Auth's limit on starting a sign-in: three every ten seconds from one address. | Wait a moment. |
-| `/reauth`: "Signing in again with … did not confirm it is you…" | The provider answered from the session it held instead of asking again, sent no `auth_time`, or an `iat` more than ten minutes off this server's clock; or the sign-in failed for any reason in this table. | Make the provider honour `prompt=login` / `max_age=0` and report `auth_time`. The log says `[auth] single sign-on refused: a re-authentication came back…`. A passkey or the password, where `local` is on, confirms it too. |
+| `/reauth`: "Signing in again with … did not confirm it is you…" | The provider answered from the session it held instead of asking again, sent no `auth_time`, or an `iat` more than ten minutes off this server's clock; or the sign-in failed for any reason in this table. | Make the provider honour `prompt=login` / `max_age=0` and report `auth_time`. For one that cannot, such as Google, see [the setting for it](#a-provider-that-sends-no-auth_time). The log says `[auth] single sign-on refused: a re-authentication came back…`. A passkey or the password, where `local` is on, confirms it too. |
+| `/reauth`: "… did not confirm it is you. Continue there with the account that is connected to yours here…" | With `OIDC_CONFIRM_WITHOUT_AUTH_TIME`: the provider answered for another account, the browser came back signed in here as somebody else or as nobody, or the token had an old `auth_time`. | Choose the right account at the provider. The log line says which it was. |
 | `/me`: "… could not be connected. Sign in there as …" | Connecting failed at the provider's end: a different or unverified address, an answer that was not a fresh login, an identity already linked to a member's account, or a browser that came back signed in as somebody else. | Sign in at the provider as `ADMIN_EMAIL`, verified, when it asks. |
 | `/me`: "… could not be reached to connect it just now." | The flow did not start: the discovery document failed its checks, or the sign-in aged past five minutes between the confirmation and the button. | Read the log, then try again. |
 | Every page answers 500 | A setting is missing or malformed. | The log names the variable. |
