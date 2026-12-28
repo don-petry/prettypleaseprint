@@ -152,6 +152,15 @@ const STORY_SCHEMA = {
           properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" } },
           examples: [{ x: 41.2, y: 22, z: 8.9 }],
         },
+        volumeMm3: {
+          type: ["number", "null"],
+          description:
+            "What one copy encloses as a solid, in cubic millimetres. Null " +
+            "when the mesh does not settle it: it is open, wound " +
+            "inconsistently, made of parts that overlap, or over two million " +
+            "triangles. Null too for a ticket opened before it was measured.",
+          examples: [8000],
+        },
         url: {
           type: "string",
           description:
@@ -160,6 +169,47 @@ const STORY_SCHEMA = {
           examples: ["/api/models/4"],
         },
       },
+    },
+    estimate: {
+      type: ["object", "null"],
+      description:
+        "A rough time and cost, for a material the owner has marked as resin " +
+        "and a ticket not yet printed or declined. Worked out from the " +
+        "owner's settings as they are now. Null, or null in either part, when " +
+        "a setting or a measurement is missing; never a zero in its place.",
+      required: ["time", "cost"],
+      properties: {
+        time: {
+          type: ["object", "null"],
+          description:
+            "For one plate, however many copies are on it; each further plate " +
+            "adds its printing time again. From the height as the file lies, " +
+            "so tilting the model or adding supports changes it.",
+          required: ["minutes", "finishMinutes", "layers"],
+          properties: {
+            minutes: { type: "integer", description: "Printing, washing and curing together." },
+            finishMinutes: { type: "number", description: "How much of that is washing and curing." },
+            layers: { type: "integer" },
+          },
+        },
+        cost: {
+          type: ["object", "null"],
+          description: "Resin for every copy, as solid models. Hollowing lowers it.",
+          required: ["amount", "currency", "resinMl", "extraPercent"],
+          properties: {
+            amount: { type: "number", description: "In `currency`, not rounded to its smallest coin." },
+            currency: { type: "string", examples: ["EUR"] },
+            resinMl: { type: "number", description: "Millilitres, with `extraPercent` in them." },
+            extraPercent: { type: "number", description: "The owner's allowance for supports and waste." },
+          },
+        },
+      },
+      examples: [
+        {
+          time: { minutes: 93, finishMinutes: 30, layers: 400 },
+          cost: { amount: 0.336, currency: "EUR", resinMl: 9.6, extraPercent: 20 },
+        },
+      ],
     },
     source: {
       type: ["string", "null"],

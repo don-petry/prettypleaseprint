@@ -913,6 +913,8 @@ owner changes them in the app, under **Settings** (`/admin/settings`):
 - the language for anybody who has not chosen one ([`DEFAULT_LOCALE`](#language)),
 - what the printer can take, so a ticket can say when its model is larger
   ([`BUILD_VOLUME`](#the-size-of-the-printer)),
+- how long resin takes and what it costs, so a resin ticket can show rough
+  estimates ([`RESIN_TIMING` and `RESIN_COST`](#estimates-for-resin)),
 - whether people can import from a link (`IMPORT_SOURCES`).
 
 A change applies to the next request. Saving asks the owner to confirm who
@@ -960,6 +962,47 @@ Tickets opened before this existed have no stored size and show no warning. A
 `BUILD_VOLUME` that is not three sizes is ignored rather than stopping the app
 — `[settings] BUILD_VOLUME="…" is ignored` in the app's log, once — and the
 fields stay locked, so nothing is checked.
+
+### Estimates for resin
+
+A ticket for a resin print can show roughly how long it takes and what it
+costs. Two things turn that on, and without both nothing is shown:
+
+1. Under **Materials**, press **Not resin** on each material that is one, so
+   that it reads **Resin**. The app never goes by the name. It counts for
+   tickets opened from then on.
+2. Under **Settings**, fill in *How long resin takes*, *What resin costs*, or
+   both; each gives its own figure. Or pin them from outside, which locks the
+   fields there:
+
+```sh
+RESIN_TIMING="layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30"
+RESIN_COST="price=35 currency=EUR extraPercent=20"
+```
+
+| Figure | What it is | Range |
+|---|---|---|
+| `layerMm` | layer height in millimetres | 0.005 – 1 |
+| `layerSeconds` | from one layer to the next: exposure and lift together | 0.1 – 600 |
+| `bottomLayers` | how many bottom layers | 0 – 200 |
+| `bottomSeconds` | the same as `layerSeconds`, for those | 0 – 3600 |
+| `finishMinutes` | washing and curing, a fixed amount | 0 – 1440 |
+| `price` | a litre of resin | from 0.01 |
+| `currency` | its three-letter code | |
+| `extraPercent` | added to the model for supports and waste | 0 – 500 |
+
+Every figure of a setting has to be there; `0` is a figure, empty is not. A
+variable that is incomplete is ignored with one line in the log, and its
+fields stay locked.
+
+**The time** is for one plate, however many copies are asked for, because a
+layer takes as long to cure with six models in it as with one. It goes by the
+height as the file lies, so tilting the model or adding supports makes it
+longer. To set it well, compare it with a few real prints and adjust the
+seconds. **The cost** is for every copy, as solid models. It needs a volume,
+and an open model, one of overlapping parts or one over two million triangles
+has none: such a ticket shows a time and no cost. Tickets from before this
+existed show neither.
 
 ### Language
 

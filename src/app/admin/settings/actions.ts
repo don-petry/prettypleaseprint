@@ -7,6 +7,7 @@ import { requireAdmin } from "@/lib/authz";
 import { BuildVolumeInput } from "@/lib/build-volume";
 import { db } from "@/lib/db";
 import { requireFreshAuth } from "@/lib/reauth";
+import { COST_FIELDS, ResinCostText, ResinTimingText, TIMING_FIELDS, resinText } from "@/lib/resin";
 import { offeredLocales } from "@/i18n/catalogue";
 import { SOURCE_LOCALE } from "@/i18n/locales";
 import {
@@ -80,6 +81,11 @@ function ignored(field: SettingKey, before: Stored): unknown {
     const value = before.buildVolume ?? [];
     return BuildVolumeInput.safeParse(value).success ? undefined : value;
   }
+  if (field === "resinTiming" || field === "resinCost") {
+    const value = before[field] ?? null;
+    const schema = field === "resinTiming" ? ResinTimingText : ResinCostText;
+    return value !== null && !schema.safeParse(value).success ? value : undefined;
+  }
   const value = before[field];
   return value !== null && !DisplayName.safeParse(value).success ? value : undefined;
 }
@@ -134,6 +140,8 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
         ? formData.getAll("importSources").map(String)
         : field === "buildVolume"
         ? sizes(formData, field)
+        : field === "resinTiming" || field === "resinCost"
+        ? resinText(field === "resinTiming" ? TIMING_FIELDS : COST_FIELDS, formData.getAll(field).map(String))
         : // The language select's empty option is English, the built-in
           // default; "en" itself means the same, and is not stored either.
           text(formData, field, field === "defaultLocale" ? SOURCE_LOCALE : unsaved[field].value);
@@ -152,7 +160,8 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
         ON CONFLICT ("id") DO NOTHING`;
       const [row] = await tx.$queryRaw<Stored[]>`
         SELECT "passkeyRpName", COALESCE("importSources", ARRAY[]::TEXT[]) AS "importSources", "mailFromName",
-               "defaultLocale", COALESCE("buildVolume", ARRAY[]::DOUBLE PRECISION[]) AS "buildVolume"
+               "defaultLocale", COALESCE("buildVolume", ARRAY[]::DOUBLE PRECISION[]) AS "buildVolume",
+               "resinTiming", "resinCost"
         FROM "instanceSettings" WHERE "id" = ${SETTINGS_ID} FOR UPDATE`;
       const before: Stored = row!;
       const next: Stored = { ...before, ...input };

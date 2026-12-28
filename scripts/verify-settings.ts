@@ -21,7 +21,7 @@ import "./_env";
  * Which field is locked is the running app's environment's to say, and the
  * suite follows the page: the test stack pins PASSKEY_RP_NAME (so a locked
  * field, and a forged save of it, are covered) and leaves IMPORT_SOURCES and
- * DEFAULT_LOCALE and BUILD_VOLUME unset and MAIL_FROM a bare address (so the owner's path is
+ * DEFAULT_LOCALE and BUILD_VOLUME, RESIN_TIMING and RESIN_COST unset and MAIL_FROM a bare address (so the owner's path is
  * covered for those). Run
  * it against other environments too when changing this.
  *
@@ -377,6 +377,37 @@ function theRule() {
     check(`the form refuses ${JSON.stringify(bad)} as a build volume`, !SettingsInput.safeParse({ buildVolume: bad }).success);
   }
 
+  // What resin takes and costs. Unset is the default, and means no estimate.
+  const timing = { layerMm: 0.05, layerSeconds: 9, bottomLayers: 5, bottomSeconds: 40, finishMinutes: 30 };
+  const timingText = "layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30";
+  const price = { price: 35, currency: "EUR", extraPercent: 20 };
+  const priceText = "price=35 currency=EUR extraPercent=20";
+  const unsetResin = resolveSettings(null, {});
+  check("with nothing set, there is nothing to estimate from",
+        unsetResin.resinTiming.value === null && unsetResin.resinCost.value === null && unsetResin.resinCost.source === "default");
+  const savedResin = resolveSettings({ ...stored, resinTiming: timingText, resinCost: priceText }, {});
+  check("saved figures apply where the environment is silent",
+        same(savedResin.resinTiming, { value: timing, source: "db", envVar: "RESIN_TIMING" }) &&
+        same(savedResin.resinCost, { value: price, source: "db", envVar: "RESIN_COST" }), JSON.stringify(savedResin));
+  const pinnedResin = resolveSettings({ ...stored, resinTiming: timingText, resinCost: priceText },
+                                      { RESIN_TIMING: "", RESIN_COST: "price=50 currency=chf extraPercent=0" });
+  check("RESIN_COST beats what was saved and locks its fields, and an empty RESIN_TIMING is not set",
+        same(pinnedResin.resinCost.value, { price: 50, currency: "CHF", extraPercent: 0 }) &&
+        lockedFields(pinnedResin).has("resinCost") && !lockedFields(pinnedResin).has("resinTiming"));
+  const resinErrors: string[] = [];
+  console.error = (...args: unknown[]) => void resinErrors.push(args.join(" "));
+  try {
+    const partial = () => resolveSettings({ ...stored, resinTiming: timingText }, { RESIN_TIMING: "layerMm=0.05 layerSeconds=9" }).resinTiming;
+    check("a RESIN_TIMING with figures missing gives none, and still locks the fields",
+          partial().value === null && partial().source === "env");
+    check("…with one line in the log, not one per request",
+          resinErrors.filter((l) => l.includes("RESIN_TIMING=") && l.includes("is ignored")).length === 1, resinErrors.join(" | "));
+    check("a stored one that is not complete is ignored",
+          resolveSettings({ ...stored, resinCost: "price=35" }, {}).resinCost.source === "default");
+  } finally {
+    console.error = realError;
+  }
+
   const warned: string[] = [];
   const realWarn = console.warn;
   console.warn = (...args: unknown[]) => void warned.push(args.join(" "));
@@ -725,6 +756,62 @@ async function main() {
     await owner.save(await settingsPage(owner), { buildVolume: ["218", "118", "220"] });
     await owner.save(await settingsPage(owner), { buildVolume: ["", "", ""] });
     check("emptying all three goes back to not set", (await row())?.buildVolume.length === 0);
+  }
+
+  // ------------------------------------------------------------------
+  section("what resin takes, and what it costs");
+  for (const { key, envVar, typed, text, bad, words, trail } of [
+    {
+      key: "resinTiming", envVar: "RESIN_TIMING", typed: ["0.05", "9", "5", "40", "30"],
+      text: "layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30",
+      bad: [["0.05", "9", "", "40", "30"], ["0", "9", "5", "40", "30"], ["0.05", "9", "2.5", "40", "30"], ["0.05", "9"]],
+      words: "Give every figure for how long resin takes",
+      trail: "resin timing: not set → 0.05 mm layers of 9 s, the first 5 of 40 s, then 30 min",
+    },
+    {
+      key: "resinCost", envVar: "RESIN_COST", typed: ["35", "eur", "20"],
+      text: "price=35 currency=EUR extraPercent=20",
+      bad: [["35", "", "20"], ["0", "EUR", "20"], ["35", "euros", "20"], ["35", "EUR", "-1"], ["35 price=1", "EUR", "20"]],
+      words: "three-letter currency code",
+      trail: "resin cost: not set → 35 EUR a litre, plus 20%",
+    },
+  ] as const) {
+    page = await settingsPage(owner);
+    if (isLocked(page, key)) {
+      const forged = await owner.save(page, { fields: [key], [key]: [...typed] });
+      check(`${envVar} is set, so a save that names ${key} anyway is refused`, landed(forged).includes("result=locked"), landed(forged));
+      continue;
+    }
+    const before = (await changedRows()).length;
+    const fields = (html: string) =>
+      (html.match(/<input\b[^>]*>/g) ?? []).filter((i) => i.includes(`name="${key}"`)).map((i) => /value="([^"]*)"/.exec(i)?.[1] ?? "");
+    check(`${key} starts empty`, same(fields(page), typed.map(() => "")), JSON.stringify(fields(page)));
+    for (const wrong of bad) {
+      const r = await owner.save(page, { [key]: [...wrong] });
+      check(`refused: ${JSON.stringify(wrong)}`, landed(r).includes("result=invalid") && landed(r).includes(`field=${key}`), landed(r));
+    }
+    const refused = unescapeHtml(await (await owner.go(`${APP}/admin/settings?result=invalid&field=${key}`)).text());
+    check("…in words about those figures", refused.includes(words));
+    check("and none of them was stored", !(await row())?.[key] && (await changedRows()).length === before);
+
+    const saved = await owner.save(page, { [key]: [...typed] });
+    check("the figures are saved together", landed(saved).includes("result=saved") && (await row())?.[key] === text,
+          `${landed(saved)} ${(await row())?.[key]}`);
+    const audit = unescapeHtml(await (await owner.go(`${APP}/admin/audit?lens=settings`)).text());
+    check("and the audit page spells them out", audit.includes(trail), (audit.match(/resin (?:timing|cost):[^<]*/) ?? ["nothing"])[0]);
+    page = await settingsPage(owner);
+    check("the page opens on them", same(fields(page).map((v) => v.toLowerCase()), typed), JSON.stringify(fields(page)));
+    check("saving them unchanged writes nothing", landed(await owner.save(page, {})).includes("result=unchanged"));
+
+    await db.instanceSettings.update({ where: { id: "instance" }, data: { [key]: "price=1" } });
+    await owner.save(await settingsPage(owner), {});
+    check("a stored text that is not complete is cleared by the next save, and the trail says what it was",
+          (await row())?.[key] === null && same(changesOf((await changedRows()).at(-1))?.[key]?.cleared, "price=1"),
+          JSON.stringify((await changedRows()).at(-1)?.detail));
+
+    await owner.save(await settingsPage(owner), { [key]: [...typed] });
+    await owner.save(await settingsPage(owner), { [key]: typed.map(() => "") });
+    check("emptying every field goes back to not set", (await row())?.[key] === null);
   }
 
   // ------------------------------------------------------------------

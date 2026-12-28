@@ -73,6 +73,10 @@ that: there is no multi-tenancy, no billing, and no queue theory.
 - **Hear early that a model is too big** — once the owner has said what the
   printer can take, a ticket names the dimension that is too large and says
   whether turning the model on the plate would help. A warning, not a refusal.
+- **See roughly what a resin print takes** — for materials the owner has marked
+  as resin, a ticket shows an estimated time and cost, worked out from the
+  model's height and volume and the owner's own figures. Other materials show
+  none, because there the size of a model does not say.
 - **Browse your history** — a dedicated `/history` view of the prints that have
   left the rail (delivered, done, declined), filterable by status, material and
   when, with **Print again** on every row. It is where you go to re-run an old
@@ -207,6 +211,8 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `OIDC_PROMPT` | | `login` makes the provider ask for credentials every time. For shared machines. |
 | `IMPORT_SOURCES` | | `printables` lets a request start from a Printables link instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
+| `RESIN_TIMING` | | How long resin takes, for a rough time on resin tickets: `layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30`, every figure needed. **No time is shown when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [Estimates for resin](docs/deployment.md#estimates-for-resin). |
+| `RESIN_COST` | | What resin costs, for a rough cost on the same tickets: `price=35 currency=EUR extraPercent=20`, the price being for a litre. Unset and locked as above. |
 | `SOURCE_URL` | | Where this instance's source lives, shown in the footer and on `/about`. **Change it if you modify the code** — see [Licence](#licence). Defaults to the upstream repository. |
 | `PPP_REGISTRY` / `PPP_TAG` | | Which published image to run. Pin `PPP_TAG` to a release (`v0.5.0`) or a commit SHA; either is also how you roll back. |
 | `CF_TUNNEL_TOKEN` | | Connector token for `docker-compose.tunnel.yml`, from Cloudflare Zero Trust. A credential: anything holding it can serve the hostnames routed to that tunnel. See [Deploying behind a Cloudflare Tunnel](docs/deployment.md#deploying-behind-a-cloudflare-tunnel). |

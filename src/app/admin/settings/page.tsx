@@ -8,6 +8,7 @@ import { MAX_BUILD_MM } from "@/lib/build-volume";
 import { ipSource } from "@/lib/client-ip";
 import { mailStatus } from "@/lib/email";
 import { IMPORT_SOURCES, SOURCE_LABEL } from "@/lib/import-source";
+import { COST_FIELDS, TIMING_FIELDS } from "@/lib/resin";
 import { sourceUrl } from "@/lib/runtime";
 import { SETTING_KEYS, effectiveSettings, lockedFields, parseMailFrom, type SettingKey } from "@/lib/settings";
 import { AppHeader } from "@/components/app-header";
@@ -54,6 +55,8 @@ export default async function SettingsPage({
       ? t("result.invalidLocale")
       : outcome === "invalid" && fieldName === "buildVolume"
       ? t("result.invalidVolume", { max: MAX_BUILD_MM })
+      : outcome === "invalid" && (fieldName === "resinTiming" || fieldName === "resinCost")
+      ? t(`result.invalid_${fieldName}`)
       : outcome === "locked" || outcome === "invalid"
       ? t(`result.${outcome}`, { field: fieldName ? t(`fields.${fieldName}.label`) : t("result.aField") })
       : outcome === "unknown"
@@ -196,6 +199,36 @@ export default async function SettingsPage({
               <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t("fields.buildVolume.help")}</p>
               {origin("buildVolume")}
             </fieldset>
+
+            {/* As above: several fields of one name, saved whole or not at
+                all. The order is the one the action reads them in, and what
+                is in range is for src/lib/resin.ts to say. */}
+            {(["resinTiming", "resinCost"] as const).map((key) => {
+              const values: Record<string, string | number> | null = settings[key].value;
+              const names = key === "resinTiming" ? TIMING_FIELDS : COST_FIELDS;
+              return (
+                <fieldset key={key} className="m-0 mb-[22px] border-0 p-0" data-setting={key} data-locked={locked.has(key)}>
+                  <legend className="mb-[6px] block p-0 font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-ink-2">
+                    {t(`fields.${key}.label`)}
+                  </legend>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] items-end gap-[13.2px]">
+                    {names.map((name) => (
+                      <label key={name} className="text-[13.5px] font-bold text-ink">
+                        {t(`resinFields.${name}`)}
+                        <Input
+                          {...(name === "currency" ? { maxLength: 3, autoComplete: "off" } : { type: "number", min: 0, step: "any" })}
+                          name={locked.has(key) ? undefined : key}
+                          defaultValue={values?.[name] ?? ""}
+                          disabled={locked.has(key)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t(`fields.${key}.help`)}</p>
+                  {origin(key)}
+                </fieldset>
+              );
+            })}
 
             <fieldset
               className="m-0 mb-[22px] border-0 p-0"

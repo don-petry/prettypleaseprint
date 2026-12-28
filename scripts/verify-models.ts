@@ -6,7 +6,7 @@
  *
  * No server and no database — this exercises `src/lib/models.ts` directly, and
  * the rule in `src/lib/build-volume.ts` that holds a measured size to the
- * printer's, so it runs in under a second and can sit in a pre-commit hook.
+ * printer's, and the resin estimates in `src/lib/resin.ts`, so it runs in under a second and can sit in a pre-commit hook.
  */
 import { zipSync, zlibSync } from "fflate";
 import {
@@ -17,6 +17,11 @@ import {
   type Rejection,
 } from "../src/lib/models";
 import { checkFit, parseBuildVolume, sizeColumns, storedSize, toBuildVolume } from "../src/lib/build-volume";
+import { MAX_VOLUME_TRIANGLES } from "../src/lib/mesh-volume";
+import {
+  COST_FIELDS, TIMING_FIELDS, estimateCost, estimateTime, parseResinCost, parseResinTiming, resinEstimate, resinText,
+  writeResinCost, writeResinTiming,
+} from "../src/lib/resin";
 
 let passed = 0;
 const failures: string[] = [];
@@ -309,13 +314,197 @@ for (const bad of ["", "220", "220x220", "220x220x220x220", "220x220x", "220x220
 }
 check("nothing stored is no volume", toBuildVolume([]) === null && toBuildVolume(null) === null);
 
+section("how much a model encloses");
+
+type Tri = number[]; // nine numbers
+const shift = (tris: Tri[], x: number, y = 0, z = 0): Tri[] => tris.map((t) => t.map((v, i) => v + [x, y, z][i % 3]!));
+/** Every triangle the other way round: the same shape, inside out. */
+const flip = (tris: Tri[]): Tri[] => tris.map((t) => [...t.slice(0, 3), ...t.slice(6, 9), ...t.slice(3, 6)]);
+const cube = (side: number) => boxTriangles(side, side, side);
+
+function stlOf(tris: Tri[]): Uint8Array {
+  const buf = new Uint8Array(84 + tris.length * 50);
+  const view = new DataView(buf.buffer);
+  view.setUint32(80, tris.length, true);
+  tris.forEach((t, n) => t.forEach((v, i) => view.setFloat32(84 + n * 50 + 12 + i * 4, v, true)));
+  return buf;
+}
+function asciiOf(tris: Tri[]): Uint8Array {
+  return new TextEncoder().encode("solid s\n" + tris.map((t) =>
+    `facet normal 0 0 0\nouter loop\n${[0, 3, 6].map((i) => `vertex ${t[i]} ${t[i + 1]} ${t[i + 2]}`).join("\n")}\nendloop\nendfacet\n`,
+  ).join("") + "endsolid s\n");
+}
+/** `volumeMm3` of an accepted file: null for "not known", undefined for a refusal. */
+const volumeOf = (name: string, bytes: Uint8Array) => ok(inspectModel(name, bytes))?.volumeMm3;
+const solid = (tris: Tri[]) => volumeOf("shape.stl", stlOf(tris));
+const near = (a: number | null | undefined, b: number, within = 1e-5) => typeof a === "number" && Math.abs(a - b) <= b * within;
+
+const cube20 = solid(cube(20));
+check("a 20 mm cube is 8 mL", cube20 === 8000, `${cube20}`);
+check("the same cube inside out is still 8 mL", solid(flip(cube(20))) === 8000);
+check("a box is width × depth × height", near(solid(boxTriangles(78, 40, 22)), 78 * 40 * 22));
+check("an ASCII STL measures the same", volumeOf("a.stl", asciiOf(cube(20))) === 8000);
+const pyramid = [[0, 0, 0, 0, 30, 0, 30, 0, 0], [0, 0, 0, 30, 0, 0, 0, 0, 30], [0, 0, 0, 0, 0, 30, 0, 30, 0], [30, 0, 0, 0, 30, 0, 0, 0, 30]];
+check("a tetrahedron is a sixth of its cube", near(solid(pyramid), 4500));
+check("where it stands does not matter", near(solid(shift(cube(20), 5000, -3000, 100)), 8000));
+check("a sliver that has collapsed to a line is passed over", solid([...cube(20), [0, 0, 0, 0, 0, 0, 20, 0, 0]]) === 8000);
+
+check("a cube with one triangle missing is not known", solid(cube(20).slice(1)) === null);
+check("nor one with a whole side open", solid(cube(20).slice(2)) === null);
+check("nor a flat sheet", solid(cube(20).slice(0, 2)) === null);
+check("one triangle wound the wrong way is not known, whichever it is",
+      cube(20).every((_, i) => solid(cube(20).map((t, n) => (n === i ? flip([t])[0]! : t))) === null));
+check("nor half of them", solid(cube(20).map((t, n) => (n < 6 ? flip([t])[0]! : t))) === null);
+check("nor a cube given twice over", solid([...cube(20), ...cube(20)]) === null);
+check("nor corners that nearly meet", solid(cube(20).map((t, n) => (n === 0 ? t.map((v) => v + 0.001) : t))) === null);
+const nan = cube(20).map((t) => [...t]);
+nan[5]![4] = NaN;
+check("nor a coordinate that is not a number", solid(nan) === null);
+check("the same in ASCII, where it would shift the rest", volumeOf("a.stl", asciiOf(nan)) === null);
+check("an open model is still accepted, and still measured",
+      ok(inspectModel("open.stl", stlOf(cube(20).slice(1))))?.dims === "20 × 20 × 20 mm");
+
+const beside = [...cube(30), ...shift(cube(20), 40)];
+check("parts side by side add up", solid(beside) === 35000, `${solid(beside)}`);
+check("an inside-out part among them is added, not taken away", solid([...cube(30), ...shift(flip(cube(20)), 40)]) === 35000);
+check("one open part leaves the whole not known", solid([...cube(30), ...shift(cube(20), 40).slice(1)]) === null);
+check("parts that run into each other are not known", solid([...cube(30), ...shift(cube(20), 20)]) === null);
+check("nor a cavity, whichever way it is wound",
+      solid([...cube(30), ...shift(cube(10), 10, 10, 10)]) === null && solid([...cube(30), ...shift(flip(cube(10)), 10, 10, 10)]) === null);
+check("two cubes meeting at one corner are two parts", solid([...cube(30), ...shift(flip(cube(20)), 30, 30, 30)]) === 35000);
+check("meeting along an edge, they are not known", solid([...cube(20), ...shift(cube(20), 20, 20)]) === null);
+
+const tooMany = new Uint8Array(84 + (MAX_VOLUME_TRIANGLES + 1) * 50);
+new DataView(tooMany.buffer).setUint32(80, MAX_VOLUME_TRIANGLES + 1, true);
+check("a mesh past the stated size is accepted without one", volumeOf("huge.stl", tooMany) === null);
+
+/** A 3MF of whole meshes, placed by whatever `build` says. */
+type Part = { id: number; tris: Tri[]; attrs?: string; extra?: string };
+function meshXml({ id, tris, attrs = 'type="model"', extra = "" }: Part): string {
+  const seen = new Map<string, number>();
+  const index = (v: number[]) => {
+    const key = v.join(" ");
+    if (!seen.has(key)) seen.set(key, seen.size);
+    return seen.get(key)!;
+  };
+  const faces = tris.map((t) => [0, 3, 6].map((i) => index(t.slice(i, i + 3))));
+  return `<object id="${id}" ${attrs}><mesh><vertices>` +
+    [...seen.keys()].map((k) => { const [x, y, z] = k.split(" "); return `<vertex x="${x}" y="${y}" z="${z}"/>`; }).join("") +
+    `</vertices><triangles>${faces.map((f) => `<triangle v1="${f[0]}" v2="${f[1]}" v3="${f[2]}"/>`).join("")}</triangles>${extra}</mesh></object>`;
+}
+function threeMfOf(objects: string, build: string, unit = "millimeter", others: Record<string, string> = {}): Uint8Array {
+  const text = (s: string) => new TextEncoder().encode(s);
+  return zipSync({
+    "3D/3dmodel.model": text(`<model unit="${unit}"><resources>${objects}</resources>${build && `<build>${build}</build>`}</model>`),
+    ...Object.fromEntries(Object.entries(others).map(([name, xml]) => [name, text(xml)])),
+  });
+}
+const placedAs = (transform: string, tris = cube(20)) =>
+  volumeOf("p.3mf", threeMfOf(meshXml({ id: 1, tris }), `<item objectid="1" transform="${transform}"/>`));
+const one = `<item objectid="1"/>`;
+const cube1 = meshXml({ id: 1, tris: cube(20) });
+
+check("a 3MF cube is 8 mL", volumeOf("c.3mf", threeMfOf(cube1, one)) === 8000);
+check("and one with no build section", volumeOf("c.3mf", threeMfOf(cube1, "")) === 8000);
+check("an open one is not known", volumeOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20).slice(1) }), one)) === null);
+for (const [unit, mm] of [["micron", 0.001], ["centimeter", 10], ["inch", 25.4], ["meter", 1000]] as const) {
+  check(`its unit is cubed (${unit})`, near(volumeOf("c.3mf", threeMfOf(cube1, one, unit)), 8000 * mm ** 3));
+}
+check("a unit the format does not have is not known", volumeOf("c.3mf", threeMfOf(cube1, one, "cubit")) === null);
+check("scaled to twice the size, it is eight times the volume", near(placedAs("2 0 0 0 2 0 0 0 2 5 5 0"), 64000));
+check("scaled along one axis, it follows", near(placedAs("1 0 0 0 1 0 0 0 0.5 0 0 0"), 4000));
+check("turned and moved, it is unchanged", near(placedAs("0.6 0.8 0 -0.8 0.6 0 0 0 1 100 50 0"), 8000));
+check("mirrored, it is unchanged", near(placedAs("-1 0 0 0 1 0 0 0 1 20 0 0"), 8000));
+check("flattened to nothing, it is not known", placedAs("1 0 0 0 1 0 0 0 0 0 0 0") === null);
+check("a transform that cannot be read is not known", placedAs("2 0 0 0 2 0 0 0 2") === null);
+check("one object placed twice counts twice",
+      volumeOf("c.3mf", threeMfOf(cube1, `${one}<item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>`)) === 16000);
+check("placed twice in one spot, it is not known", volumeOf("c.3mf", threeMfOf(cube1, one + one)) === null);
+check("several objects add up, an inside-out one among them",
+      volumeOf("c.3mf", threeMfOf(cube1 + meshXml({ id: 2, tris: flip(cube(30)) }), `${one}<item objectid="2" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>`)) === 35000);
+check("turned parts are kept apart by where they end up",
+      near(volumeOf("c.3mf", threeMfOf(cube1, `${one}<item objectid="1" transform="0 1 0 -1 0 0 0 0 1 -1 0 0"/>`)), 16000));
+check("an object nobody places is not counted",
+      volumeOf("c.3mf", threeMfOf(cube1 + meshXml({ id: 2, tris: cube(30) }), one)) === 8000);
+const viaPart = (path: string) => threeMfOf(
+  `<object id="1" type="model"><components><component objectid="7" p:path="${path}" transform="2 0 0 0 2 0 0 0 2 0 0 0"/></components></object>`,
+  `<item objectid="1" transform="1 0 0 0 1 0 0 0 0.5 0 0 0"/>`, "millimeter",
+  { "3D/Objects/a.model": `<model unit="millimeter"><resources>${meshXml({ id: 7, tris: cube(20) })}</resources><build/></model>` });
+check("a component in another part has both transforms applied", near(volumeOf("c.3mf", viaPart("/3D/Objects/a.model")), 32000));
+check("one that points nowhere is not known", !volumeOf("c.3mf", viaPart("/3D/Objects/b.model")));
+check("a triangle naming a vertex that is not there is not known",
+      volumeOf("c.3mf", threeMfOf(cube1.replace('v1="0"', 'v1="99"'), one)) === null);
+check("nor is a mesh with a vertex left out",
+      volumeOf("c.3mf", threeMfOf(cube1.replace('<vertex x="0"', '<vertex x="oops"'), one)) === null);
+check("nor a surface, a lattice, or an object kept off the plate",
+      volumeOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20), attrs: 'type="surface"' }), one)) === null &&
+      volumeOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20), extra: "<b:beamlattice/>" }), one)) === null &&
+      volumeOf("c.3mf", threeMfOf(cube1, `<item objectid="1" printable="0"/>`)) === null);
+
+section("roughly how long resin takes, and what it costs");
+
+const timing = { layerMm: 0.05, layerSeconds: 9, bottomLayers: 5, bottomSeconds: 40, finishMinutes: 30 };
+const price = { price: 35, currency: "EUR", extraPercent: 20 };
+// 400 layers: 5 × 40 s + 395 × 9 s = 3755 s, and 30 min.
+const tall = estimateTime(20, timing);
+check("20 mm at 0.05 mm is 400 layers, the first five slower, then the finish",
+      tall?.layers === 400 && tall.minutes === 93 && tall.finishMinutes === 30, JSON.stringify(tall));
+check("part of a layer is printed as a whole one", estimateTime(20.01, timing)?.layers === 401);
+check("a height that divides evenly has no layer too many",
+      estimateTime(4.35, timing)?.layers === 87 && estimateTime(0.3, { ...timing, layerMm: 0.1 })?.layers === 3);
+check("a print thinner than its bottom layers is all bottom layers",
+      estimateTime(0.1, { ...timing, finishMinutes: 0, bottomSeconds: 60 })?.minutes === 2);
+check("no height, or none to speak of, is no estimate", estimateTime(null, timing) === null && estimateTime(0, timing) === null);
+check("no settings is no estimate", estimateTime(20, null) === null && estimateCost(8000, 1, null) === null);
+
+const cost1 = estimateCost(8000, 1, price);
+check("8 mL at 35 a litre, with a fifth more, is 0.336", cost1?.amount === 0.336 && cost1.resinMl === 9.6 && cost1.currency === "EUR",
+      JSON.stringify(cost1));
+check("three copies cost three times as much", estimateCost(8000, 3, price)?.amount === 1.008);
+check("no volume is no cost, not a cost of nothing", estimateCost(null, 1, price) === null && estimateCost(0, 1, price) === null);
+check("a very small print does not cost zero either", (estimateCost(0.01, 1, price)?.amount ?? 0) > 0);
+
+const ticket = { resin: true, status: "Requested", quantity: 4, sizeZ: 20, volumeMm3: 8000 };
+const both = { timing, cost: price };
+const four = resinEstimate(ticket, both);
+check("four copies cost four times as much and take as long as one", four?.time?.minutes === 93 && four.cost?.amount === 1.344,
+      JSON.stringify(four));
+check("a material not marked as resin has no estimate", resinEstimate({ ...ticket, resin: false }, both) === null);
+check("an open model has a time and no cost",
+      JSON.stringify(resinEstimate({ ...ticket, volumeMm3: null }, both)) === JSON.stringify({ time: tall, cost: null }));
+check("with one setting there is one figure, with none there is nothing",
+      resinEstimate(ticket, { timing: null, cost: price })?.time === null && resinEstimate(ticket, { timing: null, cost: null }) === null);
+check("nor is there anything to estimate once it is printed or declined",
+      ["Delivery", "Done", "Declined"].every((status) => resinEstimate({ ...ticket, status }, both) === null));
+
+check("both settings survive being written and read",
+      JSON.stringify(parseResinTiming(writeResinTiming(timing))) === JSON.stringify(timing) &&
+      JSON.stringify(parseResinCost(writeResinCost(price))) === JSON.stringify(price));
+check("in any order, with commas or without, the currency in either case",
+      JSON.stringify(parseResinCost("currency=eur, extraPercent=20, price=35")) === JSON.stringify({ price: 35, currency: "EUR", extraPercent: 20 }));
+for (const bad of ["", "35", "price=35 currency=EUR", "price=0 currency=EUR extraPercent=0", "price=35 currency=QQQ extraPercent=0",
+                   "price=35 currency=EUR extraPercent=-1", "price=35 price=1 currency=EUR extraPercent=0", "price=3,5 currency=EUR extraPercent=0",
+                   "price=35 currency=EUR extraPercent=0 tax=1", "price=1e9 currency=EUR extraPercent=0"]) {
+  check(`${JSON.stringify(bad)} is not a price`, parseResinCost(bad) === null);
+}
+for (const bad of ["layerMm=0", "layerMm=2", "layerSeconds=0", "bottomLayers=2.5", "bottomSeconds=9999", "finishMinutes=soon"]) {
+  const [name] = bad.split("=");
+  check(`timing with ${bad} is refused`,
+        parseResinTiming(writeResinTiming(timing).replace(new RegExp(`${name}=\\S+`), bad)) === null);
+}
+check("an empty form is not set, and one half filled in is refused",
+      resinText(TIMING_FIELDS, ["", " ", "", "", ""]) === null &&
+      parseResinTiming(resinText(TIMING_FIELDS, ["0.05", "9", "", "40", "30"])!) === null &&
+      parseResinCost(resinText(COST_FIELDS, ["35", "EUR"])!) === null);
+
 section("presentation helpers");
 
 check("byte formatting", formatBytes(2_517_000) === "2.4 MB", formatBytes(2_517_000));
-// No print-time estimate is produced at all — the module must not grow one
-// back by accident, since a guessed duration is exactly what the handoff's
-// definition of done rules out.
-check("nothing infers a print time",
+// Reading a file produces no print time — the module must not grow one back by
+// accident, since for filament a guessed duration is exactly what the
+// handoff's definition of done rules out. Resin's comes from the owner's
+// settings, in src/lib/resin.ts.
+check("reading a model infers no print time",
       !Object.keys(inspectModel("x.stl", binaryStl(10, 10, 10)) as object).includes("estimate"));
 check("filename traversal is stripped",
       safeFilename("../../etc/passwd.stl") === "passwd.stl");

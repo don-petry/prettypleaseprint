@@ -267,11 +267,15 @@
     "noName": "no name",
     "builtInLanguage": "English, the built-in default",
     "notSet": "not set",
+    "resinTiming": "{layerMm} mm layers of {layerSeconds} s, the first {bottomLayers} of {bottomSeconds} s, then {finishMinutes} min",
+    "resinCost": "{price} {currency} a litre, plus {extraPercent}%",
     "fields": {
       "passkeyRpName": "passkey name",
       "mailFromName": "mail sender name",
       "defaultLocale": "default language",
       "buildVolume": "build volume",
+      "resinTiming": "resin timing",
+      "resinCost": "resin cost",
       "importSources": "importing from"
     }
   },
@@ -306,6 +310,14 @@
         "height": "Height (mm)",
         "help": "A ticket then says when its model is larger than this, and whether turning it on the plate would help. It is only a warning: nothing is refused. Leave all three empty to check nothing."
       },
+      "resinTiming": {
+        "label": "How long resin takes",
+        "help": "A ticket for a resin material then shows a rough time. Seconds count from one layer to the next: exposure and lift together. Only materials marked as resin on the Materials page get one. Leave all of them empty to show no time."
+      },
+      "resinCost": {
+        "label": "What resin costs",
+        "help": "A ticket for a resin material then shows a rough cost, worked out from what the model encloses. The extra covers supports and waste; give 0 for none. The currency is its three-letter code, like EUR. Leave all of them empty to show no cost."
+      },
       "importSources": {
         "label": "Importing from a link",
         "option": "Let people paste a {source} link instead of uploading a file",
@@ -315,6 +327,16 @@
     "save": "Save",
     "reauthNote": "If you signed in more than five minutes ago, you are asked to confirm it is you first.",
     "allLocked": "Everything here is set on the host.",
+    "resinFields": {
+      "layerMm": "Layer height (mm)",
+      "layerSeconds": "Seconds per layer",
+      "bottomLayers": "Bottom layers",
+      "bottomSeconds": "Seconds per bottom layer",
+      "finishMinutes": "Wash and cure (min)",
+      "price": "Price per litre",
+      "currency": "Currency",
+      "extraPercent": "Extra for supports and waste (%)"
+    },
     "result": {
       "saved": "Saved. It applies from the next request.",
       "unchanged": "Nothing changed, so nothing was saved.",
@@ -323,6 +345,8 @@
       "invalidSources": "That is not a site this app can import from. Nothing was saved.",
       "invalidLocale": "That is not a language this app has. Nothing was saved.",
       "invalidVolume": "That is not a printer’s size: give the width, depth and height in millimetres, each from 1 to {max}, or leave all three empty. Nothing was saved.",
+      "invalid_resinTiming": "Give every figure for how long resin takes, or none: layers of 0.005 to 1 mm, up to 600 seconds each, up to 200 bottom layers of up to 3600 seconds, and up to 1440 minutes to wash and cure. Nothing was saved.",
+      "invalid_resinCost": "Give a price above zero, a three-letter currency code like EUR, and an extra from 0 to 500%, or leave all three empty. Nothing was saved.",
       "unknown": "That form named a setting this page does not have. Nothing was saved.",
       "aField": "A setting"
     },
@@ -438,6 +462,21 @@
     "height": "It is {size, number} mm tall; the printer takes {limit, number} mm.",
     "turn": "Turned 90° on the plate, it fits.",
     "otherwise": "Turning it 90° on the plate is not enough. Scaling it down or tilting it may make it fit."
+  },
+  "resin": {
+    "title": "Rough estimates",
+    "about": "about {value}",
+    "lessThan": "less than {amount}",
+    "hours": "{hours} h",
+    "minutes": "{minutes} min",
+    "hoursMinutes": "{hours} h {minutes} min",
+    "time": "Time",
+    "timeBasis": "{layers, plural, one {# layer} other {# layers}} of {layer} mm at the height in the file{finish, plural, =0 {} other {, plus # min to wash and cure}}.",
+    "onePlate": "Assumes all {count, number} copies are printed at once on one plate; each further plate adds its printing time again.",
+    "timeLimits": "Tilting the model or adding supports changes the height. If the slicer gives a time, trust that instead.",
+    "cost": "Resin cost",
+    "costBasis": "{ml} mL of resin for {count, plural, one {one copy} other {# copies}}, including {extra}% for supports and waste.",
+    "costLimits": "Counted as a solid model: hollowing it lowers the cost."
   },
   "ownerControls": {
     "needsYes": "This one needs a yes",

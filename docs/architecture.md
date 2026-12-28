@@ -97,7 +97,27 @@ know which. It is worked out when the ticket is read, so a changed build volume
 applies to the tickets already waiting. A ticket from before the numbers were
 stored has none and shows no warning; its rounded text is not used instead.
 
-`npm run verify:models` covers all of this with 58 checks, including a PDF and
+What the mesh encloses is measured too (`volumeMm3`, `src/lib/mesh-volume.ts`),
+and is null whenever the mesh does not settle it, because summing triangles
+gives a number for any mesh, right or wrong:
+
+- **Every edge must be used by exactly two triangles, once in each direction.**
+  A hole, a flipped triangle or an edge shared by four fails that. Corners are
+  matched on equal coordinates, with no tolerance.
+- **Each shell is measured by itself** and its size taken, so a part that is
+  inside out is not subtracted from the others.
+- **Shells whose boxes overlap are not known.** One may be a cavity in the
+  other, run through it or sit beside it, and the mesh does not say which.
+- **A mesh over two million triangles is not checked.** The tables take about
+  55 bytes a triangle, so 110 MB at that size, and half a second. At the most
+  an upload can hold it would be several times that, for an optional figure.
+- In a 3MF, units and transforms apply, and anything skipped, unreadable or
+  beyond plain triangles (a lattice, a surface, an object marked as not
+  printed) makes the whole file unknown.
+
+One shell that passes through itself is not caught; the overlap counts twice.
+
+`npm run verify:models` covers all of this with 141 checks, including a PDF and
 an ELF binary renamed `.stl`, an STL that lies about its triangle count, a
 traversal path inside a 3MF, and a zip bomb.
 
@@ -352,7 +372,7 @@ All five are settled, and recorded here so nobody has to re-derive them:
 | *Printing* column label — README §2 says amber `#79541a`, the prototype uses teal `#0b4340` | **Amber.** The tokens call amber "warning / in-progress only", and Printing is the in-progress state. It also makes the live column findable. |
 | Where declined stories go — `Declined` is not in the flow, so it has no column | **Off the board entirely.** The board is for work that is still moving; the profile at `/me` carries the whole history, declined included. |
 | The whole-board empty state, which the handoff says to ask about | **Minimal.** One quiet panel saying what is true, with the Upload button already above it. No invented onboarding. |
-| Print-time estimates | **Dropped.** See below. |
+| Print-time estimates | **Dropped**, except for resin. See below. |
 
 ### The one stat that changed
 
@@ -374,7 +394,28 @@ about.
 So the app shows only what it measured: **dimensions and file size**. A story
 in *Printing* says `on the bed` and nothing more.
 
-To add a real one, run `prusa-slicer --export-gcode` in a background job after
+**Resin is the exception**, because the objection does not hold there. A masked
+resin printer cures a whole layer at once, so the time is the number of layers
+times the seconds each takes. Infill, walls and shape do not come into it, nor
+does how many copies share the plate. Height is measured, and the layer height
+and seconds are the owner's own settings. Material follows from the enclosed
+volume, since resin prints are solid unless somebody hollows them. So a ticket
+in a material **the owner has marked as resin** shows a rough time and cost
+(`src/lib/resin.ts`), held to these rules:
+
+- Nothing is read into a material's name. The mark is on the material, is
+  copied onto the ticket when it is opened, and is never set by a migration.
+- Every setting and measurement has to be there. With one missing that figure
+  is not shown; there is no default and no zero.
+- Each says beside it what it assumes: one plate, the height as the file lies,
+  a solid model. A slicer's figure is better, and the ticket says so.
+- They are worked out when read and stored nowhere, so a corrected setting
+  applies to the tickets already waiting. Once a print is out they are gone.
+
+"Printer time given" stays as it is: a rough figure per ticket is not a total
+worth keeping.
+
+To add a real one for filament, run `prusa-slicer --export-gcode` in a background job after
 upload and read `; estimated printing time` out of the G-code. `src/lib/models.ts`
 says so at the point where the old heuristic used to live.
 
@@ -509,7 +550,7 @@ side:
   `CatalogMaterial` and `CatalogColor` rows. The upload page reads only active
   combinations and the upload endpoint repeats that lookup authoritatively.
   A story snapshots the labels, representative hex, CSS swatch, and swatch
-  mode so later catalogue edits or deletion do not rewrite history. Swatch
+  mode, and whether the material was marked as resin, so later catalogue edits or deletion do not rewrite history. Swatch
   mode is explicit data (`solid`, `gradient`, or `whatever`), never inferred
   from an editable label.
 - **A feature request's priority is editable in any status, and both `/frr`
@@ -580,6 +621,8 @@ src/lib/
   catalog-data.ts        live material/colour reads and the authoritative lookup
   models.ts              upload validation + mesh measurement
   build-volume.ts        whether a measured model fits the printer — pure
+  mesh-volume.ts         what a mesh encloses, or that it cannot be known — pure
+  resin.ts               rough time and cost of a resin print — pure
   intake.ts              bytes into a ticket — shared by upload and import
   import.ts              fetching a model from Printables, and what it refuses
   import-source.ts       what counts as a link, and which sources are on

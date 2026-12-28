@@ -5,6 +5,15 @@ import { SOURCE_LOCALE, type Locale } from "@/i18n/locales";
 import { BuildVolumeInput, parseBuildVolume, toBuildVolume, type BuildVolume } from "@/lib/build-volume";
 import { db } from "@/lib/db";
 import { IMPORT_SOURCES, enabledSources, type ImportSource } from "@/lib/import-source";
+import {
+  ResinCostText,
+  ResinTimingText,
+  parseResinCost,
+  parseResinTiming,
+  type ResinCost,
+  type ResinSettings,
+  type ResinTiming,
+} from "@/lib/resin";
 
 /**
  * The instance's settings: what the owner can change on /admin/settings, and
@@ -43,6 +52,10 @@ import { IMPORT_SOURCES, enabledSources, type ImportSource } from "@/lib/import-
  *                    sizes is ignored the same way — one line in the log, the
  *                    field locked, no model checked — because it only ever
  *                    decides whether a warning is shown.
+ *   RESIN_TIMING     the same as BUILD_VOLUME, and for the same reason: they
+ *   RESIN_COST       only decide whether an estimate is shown. Each is one
+ *                    setting of several figures, all of them or none, since
+ *                    with one missing there is nothing to work out.
  *
  * Read per call, from the database, with no cache in between: a save applies
  * on the very next request without a restart, and there is no second copy to
@@ -119,13 +132,17 @@ export const SettingsInput = z
     mailFromName: DisplayName.nullable(),
     defaultLocale: OfferedLocale.nullable(),
     buildVolume: BuildVolumeInput,
+    resinTiming: ResinTimingText.nullable(),
+    resinCost: ResinCostText.nullable(),
   })
   .partial()
   .strict();
 export type SettingsInput = z.infer<typeof SettingsInput>;
 
 export type SettingKey = keyof z.infer<typeof SettingsInput>;
-export const SETTING_KEYS: readonly SettingKey[] = ["passkeyRpName", "importSources", "mailFromName", "defaultLocale", "buildVolume"];
+export const SETTING_KEYS: readonly SettingKey[] = [
+  "passkeyRpName", "importSources", "mailFromName", "defaultLocale", "buildVolume", "resinTiming", "resinCost",
+];
 
 export type Source = "env" | "db" | "default";
 export type Effective<T> = { value: T; source: Source; envVar: string };
@@ -145,6 +162,9 @@ export type EffectiveSettings = {
   defaultLocale: Effective<Locale | null>;
   /** What the printer can take. `null`: not set, and no model is checked. */
   buildVolume: Effective<BuildVolume | null>;
+  /** How long resin takes and what it costs. `null`: not set, and no estimate. */
+  resinTiming: Effective<ResinTiming | null>;
+  resinCost: Effective<ResinCost | null>;
 };
 
 export type MailSender =
@@ -162,11 +182,39 @@ export type SettingsRow = {
   defaultLocale?: string | null;
   /** Width, depth, height; empty when not set. Optional for the same reason. */
   buildVolume?: number[];
+  resinTiming?: string | null;
+  resinCost?: string | null;
 } | null;
 
 type Env = Record<string, string | undefined>;
 
 const warnedVolumes = new Set<string>();
+const warnedResin = new Set<string>();
+
+/** RESIN_TIMING and RESIN_COST: the variable if it is set, else what was saved. */
+function resinSetting<T>(
+  envVar: string,
+  env: Env,
+  parse: (raw: string) => T | null,
+  saved: string | undefined,
+  example: string,
+): Effective<T | null> {
+  const raw = env[envVar]?.trim();
+  if (!raw) {
+    const value = saved === undefined ? null : parse(saved);
+    return { value, source: value ? "db" : "default", envVar };
+  }
+  const value = parse(raw);
+  // Once per value, as for BUILD_VOLUME.
+  if (!value && !warnedResin.has(envVar + raw)) {
+    warnedResin.add(envVar + raw);
+    console.error(
+      `[settings] ${envVar}="${raw}" is ignored: it does not give every figure, within its range, ` +
+        `like "${example}". No estimate is made from it.`,
+    );
+  }
+  return { value, source: "env", envVar };
+}
 
 /** The stored value if it passes the schema, otherwise nothing (and a log line). */
 function stored<T>(schema: z.ZodType<T>, value: unknown, field: string): T | undefined {
@@ -325,7 +373,19 @@ export function resolveSettings(
     buildVolume = { value, source: value ? "db" : "default", envVar: "BUILD_VOLUME" };
   }
 
-  return { passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale, buildVolume };
+  // --- what an estimate for a resin print is worked out from.
+  const resinTiming = resinSetting(
+    "RESIN_TIMING", env, parseResinTiming, stored(ResinTimingText, row?.resinTiming, "resinTiming"),
+    "layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30",
+  );
+  const resinCost = resinSetting(
+    "RESIN_COST", env, parseResinCost, stored(ResinCostText, row?.resinCost, "resinCost"),
+    "price=35 currency=EUR extraPercent=20",
+  );
+
+  return {
+    passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale, buildVolume, resinTiming, resinCost,
+  };
 }
 
 /** Prisma's "the table does not exist" and "the column does not exist". */
@@ -347,7 +407,10 @@ export async function effectiveSettings(): Promise<EffectiveSettings> {
   try {
     row = await db.instanceSettings.findUnique({
       where: { id: SETTINGS_ID },
-      select: { passkeyRpName: true, importSources: true, mailFromName: true, defaultLocale: true, buildVolume: true },
+      select: {
+        passkeyRpName: true, importSources: true, mailFromName: true, defaultLocale: true, buildVolume: true,
+        resinTiming: true, resinCost: true,
+      },
     });
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -376,6 +439,11 @@ export async function instanceLocale(): Promise<Locale | null> {
 /** The import sources switched on, from wherever they are set. */
 export async function importSources(): Promise<ImportSource[]> {
   return (await effectiveSettings()).importSources.value;
+}
+
+/** The two resin settings in force, as `resinEstimate` takes them. */
+export function resinSettings(settings: EffectiveSettings): ResinSettings {
+  return { timing: settings.resinTiming.value, cost: settings.resinCost.value };
 }
 
 /**

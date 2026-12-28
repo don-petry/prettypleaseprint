@@ -119,6 +119,14 @@ function binaryStl(x: number, y: number, z: number): Uint8Array {
   return buf;
 }
 
+/** The same box with its last triangle left off: printable, but not closed. */
+function openStl(x: number, y: number, z: number): Uint8Array {
+  const whole = binaryStl(x, y, z);
+  const open = whole.slice(0, whole.length - 50);
+  new DataView(open.buffer).setUint32(80, (open.length - 84) / 50, true);
+  return open;
+}
+
 /**
  * A valid binary STL of roughly `mb` megabytes.
  *
@@ -565,6 +573,75 @@ async function main() {
       await db.story.deleteMany({ where: { id: { in: [deepId, bigId, bigCopy, exactId] } } });
     } finally {
       await db.instanceSettings.deleteMany();
+    }
+  }
+
+  section("roughly how long a resin print takes, and what it costs");
+
+  const settingsHtml = await (await rubenB.go(`${APP}/admin/settings`)).text();
+  const resinPinned = /data-setting="resin(?:Timing|Cost)" data-locked="true"/.test(settingsHtml);
+  check("what the model encloses is stored", story!.volumeMm3 === 78 * 40 * 22, `${story!.volumeMm3}`);
+  check("print again carried it onto the copy", copy?.volumeMm3 === story!.volumeMm3, `${copy?.volumeMm3}`);
+  if (resinPinned) {
+    console.info("  skip  RESIN_TIMING or RESIN_COST is set on the stack under test, so saved figures are not in force");
+  } else {
+    const resin = await db.catalogMaterial.findUnique({ where: { name: "Resin" }, select: { resin: true } });
+    const setResin = (data: { resinTiming?: string | null; resinCost?: string | null }) =>
+      db.instanceSettings.upsert({ where: { id: "instance" }, create: { id: "instance", ...data }, update: data });
+    const timing = "layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30";
+    const estimate = async (b: Browser, id: number) => {
+      const html = unescapeHtml(rendered(await (await b.go(`${APP}/story/${id}`)).text()));
+      return { shows: /data-resin-estimate="([^"]*)"/.exec(html)?.[1] ?? null, html };
+    };
+    const send = async (name: string, bytes: Uint8Array, wish: Record<string, string>) =>
+      Number(((await (await upload(aylaB, name, bytes, wish)).json()) as { id?: number }).id);
+    const inResin = { material: "Resin", colorName: "Slate" };
+    const sent: number[] = [];
+    try {
+      await setResin({ resinTiming: timing, resinCost: "price=35 currency=EUR extraPercent=20" });
+      const unmarked = await send("unmarked.stl", binaryStl(20, 20, 20), { ...inResin, title: "Before it was marked" });
+      sent.push(unmarked);
+      check("a material called Resin that nobody marked shows none", (await estimate(aylaB, unmarked)).shows === null);
+
+      await db.catalogMaterial.update({ where: { name: "Resin" }, data: { resin: true } });
+      const cube = await send("cube.stl", binaryStl(20, 20, 20), { ...inResin, title: "Four cubes", quantity: "4" });
+      sent.push(cube);
+      const seen = await estimate(aylaB, cube);
+      check("the requester sees a time and a cost", seen.shows === "time cost", `${seen.shows}`);
+      check("called estimates, and rounded like them",
+            seen.html.includes("Rough estimates") && seen.html.includes("about 1 h 35 min") && seen.html.includes("about €1.34"));
+      check("saying what they assume",
+            seen.html.includes("400 layers of 0.05 mm") && seen.html.includes("all 4 copies are printed at once on one plate") &&
+            seen.html.includes("38 mL of resin for 4 copies, including 20% for supports and waste"));
+      check("the printer owner sees the same", (await estimate(rubenB, cube)).shows === "time cost");
+      check("a ticket opened before the material was marked still shows none", (await estimate(aylaB, unmarked)).shows === null);
+
+      const open = await send("open.stl", openStl(20, 20, 20), { ...inResin, title: "Open cube" });
+      sent.push(open);
+      check("a model that is not closed is accepted, with no volume stored",
+            (await db.story.findUnique({ where: { id: open } }))?.volumeMm3 === null);
+      const openSeen = await estimate(aylaB, open);
+      check("and shows a time and no cost", openSeen.shows === "time" && !openSeen.html.includes("Resin cost"), `${openSeen.shows}`);
+
+      const other = await send("petg.stl", binaryStl(20, 20, 20), { material: "PETG", colorName: "Slate", title: "In PETG" });
+      sent.push(other);
+      check("another material shows nothing", (await estimate(aylaB, other)).shows === null);
+      const moved = await requeue(aylaB, other, inResin);
+      const movedId = Number(((await moved.json()) as { story?: { id?: number } }).story?.id);
+      sent.push(movedId);
+      check("printed again in resin, it does", (await estimate(aylaB, movedId)).shows === "time cost");
+
+      await setResin({ resinCost: null });
+      check("with no price there is only a time", (await estimate(aylaB, cube)).shows === "time");
+      await setResin({ resinTiming: null });
+      check("with neither there is nothing", (await estimate(aylaB, cube)).shows === null);
+      await setResin({ resinTiming: timing });
+      await db.story.update({ where: { id: cube }, data: { status: "Done" } });
+      check("once it is printed there is nothing to estimate", (await estimate(aylaB, cube)).shows === null);
+    } finally {
+      await db.story.deleteMany({ where: { id: { in: sent.filter(Number.isInteger) } } });
+      await db.instanceSettings.deleteMany();
+      if (resin) await db.catalogMaterial.update({ where: { name: "Resin" }, data: { resin: resin.resin } });
     }
   }
 

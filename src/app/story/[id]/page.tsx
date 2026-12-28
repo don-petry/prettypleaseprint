@@ -19,6 +19,7 @@ import { ModelViewer } from "@/components/model-viewer";
 import { ModelTooLarge } from "@/components/model-too-large";
 import { OpenInSlicer, SLICER_NAME } from "@/components/open-in-slicer";
 import { FitWarning } from "@/components/fit-warning";
+import { ResinEstimate } from "@/components/resin-estimate";
 import { DownloadModel } from "@/components/download-model";
 import { Toast } from "@/components/toast";
 import { ColorSwatch } from "@/components/color-swatch";
@@ -262,6 +263,8 @@ export default async function StoryPage({
                 </form>
               )}
             </div>
+
+            <ResinEstimate story={story} />
 
             {/* Optional slicer settings the requester noted (FRR-103). Shown so
                 the specifics live on the ticket rather than in a chat thread.

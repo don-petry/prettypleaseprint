@@ -318,6 +318,50 @@ async function main() {
   const storySchema = doc.components?.schemas?.Story as { properties?: { file?: { properties?: Record<string, unknown> } } };
   check("and the document describes it", Boolean(storySchema?.properties?.file?.properties?.sizeMm));
 
+  type Estimated = {
+    file: { volumeMm3: number | null };
+    estimate: {
+      time: { minutes: number; finishMinutes: number; layers: number } | null;
+      cost: { amount: number; currency: string; resinMl: number; extraPercent: number } | null;
+    } | null;
+  };
+  const estimated = async () => (await client.json<Estimated>(`${APP}/api/stories/${mine.id}`)).body;
+  const plain = await estimated();
+  check("a ticket with no measured volume says so, and has no estimate", plain.file.volumeMm3 === null && plain.estimate === null,
+        JSON.stringify(plain));
+  check("the document describes both", Boolean(storySchema?.properties?.file?.properties?.volumeMm3) &&
+        Boolean((storySchema?.properties as Record<string, unknown> | undefined)?.estimate));
+  const pinned = await (await ruben.raw(`${APP}/admin/settings`)).text();
+  if (/data-setting="resin(?:Timing|Cost)" data-locked="true"/.test(pinned)) {
+    console.info("  skip  RESIN_TIMING or RESIN_COST is set on the stack under test, so saved figures are not in force");
+  } else {
+    const figures = {
+      resinTiming: "layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30",
+      resinCost: "price=35 currency=EUR extraPercent=20",
+    };
+    await db.instanceSettings.upsert({ where: { id: "instance" }, create: { id: "instance", ...figures }, update: figures });
+    try {
+      await db.story.update({ where: { id: mine.id }, data: { sizeZ: 20, volumeMm3: 8000, quantity: 2 } });
+      check("a material not marked as resin has none either", (await estimated()).estimate === null);
+      await db.story.update({ where: { id: mine.id }, data: { resin: true } });
+      const whole = await estimated();
+      check("a resin ticket carries the time for a plate and the cost of every copy",
+            JSON.stringify(whole.estimate) === JSON.stringify({
+              time: { minutes: 93, finishMinutes: 30, layers: 400 },
+              cost: { amount: 0.672, currency: "EUR", resinMl: 19.2, extraPercent: 20 },
+            }), JSON.stringify(whole.estimate));
+      const inList = (await client.json<{ stories: (Estimated & { id: number })[] }>(`${APP}/api/stories`)).body.stories;
+      check("in a list as well", inList.find((s) => s.id === mine.id)?.estimate?.time?.layers === 400);
+      await db.story.update({ where: { id: mine.id }, data: { volumeMm3: null } });
+      const half = await estimated();
+      check("what cannot be worked out is null, not zero", half.estimate?.cost === null && half.estimate.time?.minutes === 93,
+            JSON.stringify(half.estimate));
+    } finally {
+      await db.instanceSettings.deleteMany();
+      await db.story.update({ where: { id: mine.id }, data: { resin: false, quantity: 1 } });
+    }
+  }
+
   // ------------------------------------------------------------------
   section("the flow, over JSON, with the same rules as the forms");
 

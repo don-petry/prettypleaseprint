@@ -995,7 +995,8 @@ with the guard removed before the check was believed.
   run.
 - ~~Print-time estimates~~ — removed rather than kept. The app now shows only
   what it measured. See the README for the reasoning and the path to a real
-  slicer-derived figure.
+  slicer-derived figure. Resin prints have since gained a rough one, from the
+  owner's own settings — see [architecture](architecture.md#why-there-is-no-print-time-estimate).
 - **CSRF rests on Origin checking plus `SameSite=Lax`**, which is Better
   Auth's model and is sound for this threat profile. There are no
   per-form tokens; if the app ever needs to accept cross-site POSTs, that
