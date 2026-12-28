@@ -191,6 +191,10 @@ export function ModelViewer({
           });
           inner.add(group);
         }
+        // Files for a printer have Z pointing up; three.js has Y. Turned before
+        // anything is measured, so the box, the plate and the camera all see
+        // the model the way the slicer does.
+        inner.rotation.x = -Math.PI / 2;
 
         /*
          * Auto-frame. An uploaded model can be a 5 mm grommet or a 250 mm

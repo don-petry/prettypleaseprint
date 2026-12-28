@@ -89,6 +89,9 @@ Notable changes. Every entry names a released version; deployments pin
 
 ### Fixed
 
+- **Models stand up in the 3D viewer.** Files for a printer have Z pointing up
+  and the viewer has Y, so every model opened lying on its side. Both formats
+  are now turned to stand on the plate the way a slicer shows them.
 - **Known vulnerabilities in next, nodemailer and next-intl are patched** (#146).
   `next` 15.5.29 → 15.5.31 for the eight advisories of 15 December
   (GHSA-v3w4-h9c5-whmh, GHSA-88fg-wmqf-r2vf, GHSA-7v27-pfr2-q832,
