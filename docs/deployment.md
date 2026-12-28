@@ -1119,9 +1119,9 @@ shape.
 
 ### Measuring the models again
 
-What a model encloses is measured once and kept on the ticket. So after an
-upgrade that measures better, and for tickets from before it was measured at
-all, run this once, with the stack up. It says what would change and writes
+What a model encloses, and how many flawed edges its surface has, is measured
+once and kept. So after an upgrade that measures better, and for tickets and
+library entries from before it was measured at all, run this once, with the stack up. It says what would change and writes
 nothing:
 
 ```bash
@@ -1130,11 +1130,11 @@ docker compose --env-file .env.docker -f docker-compose.prod.yml \
 ```
 
 Then the same with `--apply` at the end to write it. Use the `-f` files you
-deploy with. It reads the models and changes only the volume on tickets,
-finished ones included, because *Print again* copies it from there. Library
-entries keep none; their file is measured each time one is requested. A second
-run finds nothing to change. A ticket whose file is missing is named and left as
-it was, and the command then exits 1.
+deploy with. It reads the models and changes only those figures: both on
+tickets, finished ones included, because *Print again* copies them from there,
+and the edges on library entries, whose volume is measured each time one is
+requested. A second run finds nothing to change. A ticket or entry whose file is
+missing is named and left as it was, and the command then exits 1.
 
 ### Language
 

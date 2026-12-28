@@ -19,6 +19,7 @@ import { ModelViewer } from "@/components/model-viewer";
 import { ModelTooLarge } from "@/components/model-too-large";
 import { OpenInSlicer, SLICER_NAME } from "@/components/open-in-slicer";
 import { FitWarning } from "@/components/fit-warning";
+import { MeshNote } from "@/components/mesh-note";
 import { ResinEstimate } from "@/components/resin-estimate";
 import { DownloadModel } from "@/components/download-model";
 import { Toast } from "@/components/toast";
@@ -124,6 +125,8 @@ export default async function StoryPage({
 
             {/* Not once it has been printed: it evidently fitted. */}
             {story.status !== "Delivery" && story.status !== "Done" && <FitWarning story={story} />}
+            {/* For whoever slices it, and for as long as it is still to be. */}
+            {user.role === "admin" && story.status !== "Delivery" && story.status !== "Done" && <MeshNote model={story} />}
 
             {/* Where an imported model came from: the page with its author,
                 its licence and its print notes, which the file alone does not

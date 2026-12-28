@@ -192,6 +192,23 @@ async function main() {
   check("any admin can add, and only a title is required", other.status === 201, `status ${other.status}`);
   const hook: number = other.body?.model?.id;
 
+  // All but the last triangle of a box, so three edges are open.
+  const whole = stlBox(12, 12, 12);
+  const short = whole.slice(0, whole.length - 50);
+  new DataView(short.buffer).setUint32(80, 11, true);
+  const holed = await addFile(ruben, { title: "One triangle short" }, short);
+  check("a model with a hole in it is taken as well", holed.status === 201, `status ${holed.status}`);
+  const holedId: number = holed.body?.model?.id;
+  check("and the admins are told how many edges are open",
+        JSON.stringify(holed.body?.model?.file?.mesh) === JSON.stringify({ openEdges: 3, sharedEdges: 0, flippedEdges: 0, unchecked: null }) &&
+        (await sena.page(`/library/${holedId}`)).html.includes('data-mesh-note="open=3"'), JSON.stringify(holed.body));
+  check("a clean one has no note", !(await ruben.page(`/library/${clip}`)).html.includes("data-mesh-note"));
+  const asMember = await jonasB.json("GET", `/api/library/${holedId}`);
+  check("nor has a member's view of the one with the hole",
+        asMember.status === 200 && !("mesh" in asMember.body.file) && !(await jonasB.page(`/library/${holedId}`)).html.includes("data-mesh-note"),
+        JSON.stringify(asMember.body));
+  await db.libraryModel.delete({ where: { id: holedId } });
+
   const rowsBefore = await db.libraryModel.count();
   const junk = await addFile(ruben, { title: "Not a model" }, new TextEncoder().encode("hello there"));
   check("a file that is not a model is refused", junk.status === 422, `status ${junk.status}`);

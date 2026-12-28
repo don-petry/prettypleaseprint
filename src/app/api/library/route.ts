@@ -45,7 +45,7 @@ export const GET = withActor(async (request, actor) => {
     limit: parsed.data.limit ?? LIBRARY_LIMIT_DEFAULT,
     before: parsed.data.before,
   });
-  return ok({ models: entries.map(libraryResource), nextCursor });
+  return ok({ models: entries.map((entry) => libraryResource(entry, actor)), nextCursor });
 });
 
 /**
@@ -58,10 +58,10 @@ export const POST = withActor(
     if (!isMultipart(request)) {
       const body = await jsonBody(request);
       const entry = await addStoryToLibrary(actor, storyIdOr400(body.storyId), body);
-      return ok({ model: libraryResource(entry) }, 201);
+      return ok({ model: libraryResource(entry, actor) }, 201);
     }
 
-    return ok({ model: libraryResource(await addFormToLibrary(actor, request)) }, 201);
+    return ok({ model: libraryResource(await addFormToLibrary(actor, request), actor) }, 201);
   },
   { admin: true },
 );

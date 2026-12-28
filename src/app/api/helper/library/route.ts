@@ -22,10 +22,10 @@ const QuerySchema = z.object({
 
 export const GET = withRequestToken(async (request) => {
   const { entries, nextCursor } = await listLibrary(REQUEST_TOKEN_ACTOR, queryOr400(request, QuerySchema));
-  return ok({ models: entries.map(libraryResource), nextCursor });
+  return ok({ models: entries.map((entry) => libraryResource(entry, REQUEST_TOKEN_ACTOR)), nextCursor });
 });
 
 export const POST = withRequestToken(async (request) => {
   if (!isMultipart(request)) throw new StoryProblem(400, "Send the model as multipart/form-data.");
-  return ok({ model: libraryResource(await addFormToLibrary(REQUEST_TOKEN_ACTOR, request)) }, 201);
+  return ok({ model: libraryResource(await addFormToLibrary(REQUEST_TOKEN_ACTOR, request), REQUEST_TOKEN_ACTOR) }, 201);
 });

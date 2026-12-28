@@ -11,8 +11,8 @@
  */
 import "./_env";
 import { spawnSync } from "node:child_process";
-import { stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 import { db } from "../src/lib/db";
 import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
@@ -120,7 +120,6 @@ function binaryStl(x: number, y: number, z: number): Uint8Array {
   return buf;
 }
 
-/** The same box with its last triangle left off: printable, but not closed. */
 /** Two 20 mm cubes that share `shared` mm of their width. */
 function crossingStl(shared: number): Uint8Array {
   const one = binaryStl(20, 20, 20);
@@ -139,6 +138,7 @@ function crossingStl(shared: number): Uint8Array {
   return both;
 }
 
+/** The same box with its last triangle left off: printable, but not closed. */
 function openStl(x: number, y: number, z: number): Uint8Array {
   const whole = binaryStl(x, y, z);
   const open = whole.slice(0, whole.length - 50);
@@ -710,6 +710,64 @@ async function main() {
       if (resin) await db.catalogMaterial.update({ where: { name: "Resin" }, data: { resin: resin.resin } });
     }
   }
+
+  section("a model whose surface has flaws");
+
+  const note = async (b: Browser, path: string) => {
+    const html = unescapeHtml(rendered(await (await b.go(`${APP}${path}`)).text()));
+    return { shows: /data-mesh-note="([^"]*)"/.exec(html)?.[1] ?? null, html };
+  };
+  const edges = <T extends { meshOpenEdges: number | null; meshSharedEdges: number | null; meshFlippedEdges: number | null; meshUnchecked: string | null }>(row: T | null) =>
+    row && [row.meshOpenEdges, row.meshSharedEdges, row.meshFlippedEdges, row.meshUnchecked].join();
+  const ticket = (id: number) => db.story.findUnique({ where: { id } });
+  check("a clean model is stored as one", edges(await ticket(story!.id)) === "0,0,0,", `${edges(await ticket(story!.id))}`);
+  check("and nothing is said about it", (await note(rubenB, `/story/${story!.id}`)).shows === null);
+  const holedUp = await upload(aylaB, "holed.stl", openStl(20, 20, 20), { title: "One triangle short" });
+  const holed = Number(((await holedUp.json()) as { id?: number }).id);
+  check("a flawed one is accepted", holedUp.status < 300, `status ${holedUp.status}`);
+  const told = await note(rubenB, `/story/${holed}`);
+  check("the owner is told how many edges, and that slicers repair small flaws",
+        told.shows === "open=3" && told.html.includes("3 open edges") && told.html.includes("Many slicers repair small flaws"), `${told.shows}`);
+  check("whoever asked for it is not", (await note(aylaB, `/story/${holed}`)).shows === null);
+  const againHoled = Number(((await (await requeue(aylaB, holed, {})).json()) as { story?: { id?: number } }).story?.id);
+  check("print again carries the counts", edges(await ticket(againHoled)) === "3,0,0,");
+  await db.story.update({ where: { id: againHoled }, data: { status: "Done" } });
+  check("once it is printed nothing is said", (await note(rubenB, `/story/${againHoled}`)).shows === null);
+  await db.story.update({ where: { id: holed }, data: { meshOpenEdges: 1, meshSharedEdges: 2, meshFlippedEdges: 1 } });
+  const mixed = await note(rubenB, `/story/${holed}`);
+  check("each kind is counted by itself", mixed.shows === "open=1 shared=2 flipped=1" &&
+        mixed.html.includes("1 open edge,") && mixed.html.includes("2 edges shared by more than two triangles") &&
+        mixed.html.includes("1 edge between triangles that face opposite ways"), `${mixed.shows}`);
+  const uncounted = { meshOpenEdges: null, meshSharedEdges: null, meshFlippedEdges: null, meshUnchecked: null };
+  await db.story.update({ where: { id: holed }, data: { ...uncounted, meshUnchecked: "too_large" } });
+  check("a model too large to check says that", (await note(rubenB, `/story/${holed}`)).html.includes("too large to be checked"));
+  await db.story.update({ where: { id: holed }, data: uncounted });
+  check("a ticket from before edges were counted says nothing", (await note(rubenB, `/story/${holed}`)).shows === null);
+
+  const shelved = await db.libraryModel.create({
+    data: {
+      title: "Short of a triangle", filename: "short.stl", fileSize: story!.fileSize, mimeType: "model/stl",
+      storageKey: `library/${crypto.randomUUID()}.stl`,
+    },
+  });
+  await mkdir(dirname(pathForKey(shelved.storageKey)), { recursive: true });
+  await writeFile(pathForKey(shelved.storageKey), openStl(20, 20, 20));
+  const countAgain = (...args: string[]) => {
+    const run = spawnSync("node_modules/.bin/tsx", ["scripts/remeasure-volumes.ts", ...args], { encoding: "utf8" });
+    return run.stdout + run.stderr;
+  };
+  const shelf = () => db.libraryModel.findUniqueOrThrow({ where: { id: shelved.id } });
+  const line = (name: string) => `  ${name}  edges not counted -> edges 3 open, 0 shared, 0 flipped\n`;
+  const said = countAgain();
+  check("measuring again finds the ticket and the library entry", said.includes(line(`PPP-${100 + holed}`)) && said.includes(line(`library ${shelved.id}`)), said);
+  check("and by itself writes to neither", edges(await ticket(holed)) === ",,," && edges(await shelf()) === ",,,");
+  const wrote = countAgain("--apply");
+  check("told to, it counts both", edges(await ticket(holed)) === "3,0,0," && edges(await shelf()) === "3,0,0,", wrote);
+  check("without the entry looking touched", (await shelf()).updatedAt.getTime() === shelved.updatedAt.getTime());
+  check("a second time there is nothing to change", countAgain("--apply").includes("\n  0 changed,"));
+  await db.libraryModel.delete({ where: { id: shelved.id } });
+  await rm(pathForKey(shelved.storageKey));
+  await db.story.deleteMany({ where: { id: { in: [holed, againHoled] } } });
 
   section("print settings ride on the request (FRR-103)");
 

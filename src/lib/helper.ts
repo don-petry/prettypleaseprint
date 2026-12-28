@@ -69,13 +69,13 @@ const whose = ({ id, name, email }: Person) => ({ person: { id, name, email } })
 
 export async function openRequestFor(person: Actor, libraryId: number, body: Record<string, unknown>) {
   const opened = await requestFromLibrary(person, libraryId, body, REQUEST_TOKEN_ACTOR);
-  return { ...(await storyResource(await getStory(person, opened.id))), ...whose(person) };
+  return { ...(await storyResource(await getStory(person, opened.id), REQUEST_TOKEN_ACTOR)), ...whose(person) };
 }
 
 /** `mine`, because an admin can be the person too, and sees everybody's. */
 export async function listRequestsOf(person: Actor, page: { limit?: number; before?: number }) {
   const { stories, nextCursor } = await listStories(person, { ...page, mine: true });
-  const requests = (await storyResources(stories)).map((r) => ({ ...r, ...whose(person) }));
+  const requests = (await storyResources(stories, REQUEST_TOKEN_ACTOR)).map((r) => ({ ...r, ...whose(person) }));
   return { requests, nextCursor };
 }
 
@@ -87,5 +87,5 @@ export async function getRequest(id: number) {
     select: { ...STORY_FIELDS, uploader: { select: { id: true, name: true, initials: true, email: true } } },
   });
   if (!story) throw new StoryProblem(404, "There is no such request.");
-  return { ...(await storyResource(story)), ...whose(story.uploader) };
+  return { ...(await storyResource(story, REQUEST_TOKEN_ACTOR)), ...whose(story.uploader) };
 }

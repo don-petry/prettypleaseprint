@@ -163,6 +163,7 @@ export async function openRequest(
         dims: inspection.dims,
         ...sizeColumns(inspection.size),
         ...inspection.volume,
+        ...inspection.edges,
         sourceUrl: origin && "url" in origin ? origin.url : null,
         modelPageUrl: wish.modelPageUrl,
       },

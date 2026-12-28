@@ -471,6 +471,17 @@
     "turn": "Tourné de 90° sur le plateau, il tient.",
     "otherwise": "Le tourner de 90° sur le plateau ne suffit pas. Le réduire ou l’incliner peut le faire tenir."
   },
+  "mesh": {
+    "lead": "La surface de ce modèle a des défauts qui peuvent gêner le tranchage :",
+    "open": "{count, plural, one {# arête ouverte} other {# arêtes ouvertes}}, au bord d’un trou",
+    "shared": "{count, plural, one {# arête partagée} other {# arêtes partagées}} par plus de deux triangles",
+    "flipped": "{count, plural, one {# arête} other {# arêtes}} entre des triangles orientés en sens contraire",
+    "repair": "Beaucoup de trancheurs réparent d’eux-mêmes les petits défauts. Parcourez les couches tranchées avant d’imprimer.",
+    "unchecked": {
+      "too_large": "Ce modèle est trop grand pour que l’on y cherche des trous ou d’autres défauts de surface.",
+      "unreadable": "On n’a pas cherché de trous ni d’autres défauts de surface dans ce modèle : son fichier contient autre chose qu’un simple maillage."
+    }
+  },
   "resin": {
     "title": "Estimations approximatives",
     "about": "environ {value}",

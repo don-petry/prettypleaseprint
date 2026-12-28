@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export const GET = withActor<{ id: string }>(async (_request, actor, params) =>
-  ok(libraryResource(await getLibraryEntry(actor, libraryIdOr400(params.id)))),
+  ok(libraryResource(await getLibraryEntry(actor, libraryIdOr400(params.id)), actor)),
 );
 
 export const PATCH = withActor<{ id: string }>(
@@ -24,7 +24,7 @@ export const PATCH = withActor<{ id: string }>(
     }
     let entry = await updateLibraryEntry(actor, id, body);
     if (typeof body.retired === "boolean") entry = await setLibraryRetired(actor, id, body.retired);
-    return ok({ model: libraryResource(entry) });
+    return ok({ model: libraryResource(entry, actor) });
   },
   { admin: true },
 );

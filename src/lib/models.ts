@@ -22,11 +22,14 @@ import {
 import {
   MAX_SHELLS,
   MAX_VOLUME_TRIANGLES,
+  edgeColumns,
   enclosedVolume,
   findShells,
   unknownVolume,
+  type EdgeFlaws,
+  type MeshEdges,
+  type MeshUnchecked,
   type Placed,
-  type Shells,
   type Soup,
   type Volume,
   type VolumeUnknown,
@@ -73,6 +76,8 @@ export type Measured = {
    * the file for as long as it is held itself.
    */
   faces: () => Soup[] | null;
+  /** How many edges a slicer may trip over, or why they were not counted. */
+  edges: MeshEdges;
 };
 
 export type Inspection =
@@ -127,19 +132,31 @@ export function extensionOf(filename: string): string {
 // Parsing
 // ---------------------------------------------------------------------------
 
+/** What is only looked at once a file has been accepted. */
+type Checked = Pick<Measured, "volume" | "edges">;
+
 /**
- * What a parse pass yields. The volume is a function because it is optional
- * and costs memory: it runs only once the file has been accepted, and if it
- * fails the volume is unknown and the upload is unaffected. So are the faces,
- * every triangle where it stands in millimetres, which is what a picture is
- * drawn from.
+ * What a parse pass yields. `check` is a function because what it finds is
+ * optional and costs memory: it runs only once the file has been accepted, and
+ * if it fails nothing is known of either and the upload is unaffected. So are
+ * the faces, every triangle where it stands in millimetres, which is what a
+ * picture is drawn from.
  */
-type Mesh = { box: Box; triangles: number; volume: () => Volume; faces: () => Soup[] | null };
+type Mesh = { box: Box; triangles: number; check: () => Checked; faces: () => Soup[] | null };
+
+/** Neither looked at. A mesh that is not all there is not one to count edges in. */
+const unchecked = (why: VolumeUnknown): Checked => ({
+  volume: unknownVolume(why),
+  edges: edgeColumns(why === "too_large" ? why : "unreadable"),
+});
 
 /** One mesh, standing where its coordinates say, in millimetres. */
-function soupVolume(soup: Soup): Volume {
-  const shells = findShells(soup);
-  return typeof shells === "string" ? unknownVolume(shells) : enclosedVolume([{ soup, shells }]);
+function checkSoup(soup: Soup): Checked {
+  const { shells, edges } = findShells(soup);
+  return {
+    volume: typeof shells === "string" ? unknownVolume(shells) : enclosedVolume([{ soup, shells }]),
+    edges: edgeColumns(edges),
+  };
 }
 
 type Box = { min: [number, number, number]; max: [number, number, number] };
@@ -178,7 +195,7 @@ function measureBinaryStl(bytes: Uint8Array): Mesh {
   }
   // Read out of the file's own bytes each time, so the volume needs no copy.
   const soup = binaryStlSoup(triangles, () => ({ view, start: 0 }));
-  return { box, triangles, volume: () => soupVolume(soup), faces: () => [soup] };
+  return { box, triangles, check: () => checkSoup(soup), faces: () => [soup] };
 }
 
 /**
@@ -240,15 +257,15 @@ function measureAsciiStl(bytes: Uint8Array): Mesh {
       },
     };
   };
-  const volume = () => {
+  const check = () => {
     const mesh = soup();
-    return typeof mesh === "string" ? unknownVolume(mesh) : soupVolume(mesh);
+    return typeof mesh === "string" ? unchecked(mesh) : checkSoup(mesh);
   };
   const faces = () => {
     const mesh = soup();
     return typeof mesh === "string" ? null : [mesh];
   };
-  return { box, triangles, volume, faces };
+  return { box, triangles, check, faces };
 }
 
 /** 3MF declares its unit on the <model> element; everything becomes mm. */
@@ -549,10 +566,14 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
     }
   }
 
-  const volume = () => {
-    if (typeof meshes === "string") return unknownVolume(meshes);
-    const checked = new Map<Obj3mf, { soup: Soup; shells: Shells }>();
+  const check = () => {
+    if (typeof meshes === "string") return unchecked(meshes);
+    const checked = new Map<Obj3mf, { soup: Soup; found: ReturnType<typeof findShells> }>();
+    // The first mesh with something wrong settles the volume. The edges are
+    // counted in all of them, as often as each is placed.
     const all: Placed[] = [];
+    let unknown: VolumeUnknown | null = null;
+    let edges: EdgeFlaws | MeshUnchecked = { open: 0, shared: 0, flipped: 0 };
     for (const { obj, matrix, scale } of meshes) {
       let mesh = checked.get(obj);
       if (!mesh) {
@@ -568,13 +589,21 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
             }
           },
         };
-        const shells = findShells(soup);
-        if (typeof shells === "string") return unknownVolume(shells);
-        checked.set(obj, (mesh = { soup, shells }));
+        checked.set(obj, (mesh = { soup, found: findShells(soup) }));
       }
-      all.push({ ...mesh, matrix, scale });
+      const { soup, found } = mesh;
+      if (typeof found.shells === "string") unknown ??= found.shells;
+      else if (!unknown) all.push({ soup, shells: found.shells, matrix, scale });
+      if (typeof found.edges === "string") edges = found.edges;
+      else if (typeof edges !== "string") {
+        edges = {
+          open: edges.open + found.edges.open,
+          shared: edges.shared + found.edges.shared,
+          flipped: edges.flipped + found.edges.flipped,
+        };
+      }
     }
-    return enclosedVolume(all);
+    return { volume: unknown ? unknownVolume(unknown) : enclosedVolume(all), edges: edgeColumns(edges) };
   };
   const faces = () =>
     seen &&
@@ -590,7 +619,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
         }
       },
     }));
-  return placed > 0 ? { box, triangles, volume, faces } : null;
+  return placed > 0 ? { box, triangles, check, faces } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -697,19 +726,19 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
     z: round(measured.box.max[2]! - measured.box.min[2]!),
   };
 
-  let volume: Volume;
+  let checked: Checked;
   try {
-    volume = measured.volume();
+    checked = measured.check();
   } catch (error) {
     // Out of memory for the tables, most likely. The file is still good.
-    console.error("[models] the volume could not be measured", error);
-    volume = unknownVolume("too_large");
+    console.error("[models] the mesh could not be checked", error);
+    checked = unchecked("too_large");
   }
 
   return {
     ok: true,
     faces: measured.faces,
-    volume,
+    ...checked,
     format,
     triangles: measured.triangles,
     size,

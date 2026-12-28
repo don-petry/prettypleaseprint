@@ -74,6 +74,15 @@ Notable changes. Every entry names a released version; deployments pin
   previous image runs on top of it. **Tickets already there keep what they had
   until you run one command**, a dry run unless told otherwise: see
   [Measuring the models again](docs/deployment.md#measuring-the-models-again).
+- **A note when a model's surface has flaws.** A file can be a valid STL and
+  still have holes. An admin now sees on the ticket, and on a library entry, how
+  many edges are open, shared by more than two triangles, or between triangles
+  that face opposite ways, and that many slicers repair small flaws. A clean
+  model shows nothing, one too large to check says so, and nothing is refused.
+  Whoever asked for the print does not see it. The API gives admins the same as
+  `file.mesh`. One additive migration; the previous image runs on top of it.
+  Tickets and library entries already there are counted by the same command as
+  above.
 - **A request can start from a Thingiverse link**, as it can from a Printables
   one: paste the address of a model's page, pick one of its `.stl` or `.3mf`
   files, and the server fetches it. Off until you add `thingiverse` to

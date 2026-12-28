@@ -23,5 +23,5 @@ export const POST = withActor<{ id: string }>(async (request, actor, params) => 
   const id = storyIdOr400(params.id);
   const changes = await jsonBody(request);
   const done = await requeueStory(actor, id, changes);
-  return ok({ story: await storyResource(await getStory(actor, done.id)), from: done.fromRef }, 201);
+  return ok({ story: await storyResource(await getStory(actor, done.id), actor), from: done.fromRef }, 201);
 });

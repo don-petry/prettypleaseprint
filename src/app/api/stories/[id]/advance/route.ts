@@ -20,7 +20,7 @@ export const POST = withActor<{ id: string }>(
     const storyId = storyIdOr400(id);
     const done = await advanceStory(actor, storyId);
     return ok({
-      story: await storyResource(await getStory(actor, storyId)),
+      story: await storyResource(await getStory(actor, storyId), actor),
       moved: { from: done.from, to: done.to },
       notified: done.uploaderName,
     });

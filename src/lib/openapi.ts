@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { auth } from "@/lib/auth";
 import { COLOR_MODES, STORY_PRIORITIES, TIPS, WishSchema } from "@/lib/catalog";
-import { VOLUME_UNKNOWN } from "@/lib/mesh-volume";
+import { MESH_UNCHECKED, VOLUME_UNKNOWN } from "@/lib/mesh-volume";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, formatBytes } from "@/lib/models";
 import { COST_UNKNOWN } from "@/lib/resin";
 import { FLOW } from "@/lib/scope";
@@ -78,6 +78,31 @@ const COST_END = {
   type: "object",
   required: ["amount", "resinMl"],
   properties: { amount: { type: "number" }, resinMl: { type: "number" } },
+} as const;
+
+/** What was found in the mesh, for an admin. */
+const MESH_SCHEMA = {
+  type: "object",
+  description:
+    "Edges a slicer may trip over; all `0` for a clean model. Only an admin " +
+    "gets this: it is absent for anyone else and for the request token. " +
+    "Nothing is refused for it, and many slicers repair small flaws. All null " +
+    "for a file from before it was looked at.",
+  required: ["openEdges", "sharedEdges", "flippedEdges", "unchecked"],
+  properties: {
+    openEdges: { type: ["integer", "null"], description: "Edges only one triangle uses: the rim of a hole." },
+    sharedEdges: { type: ["integer", "null"], description: "Edges more than two triangles use." },
+    flippedEdges: { type: ["integer", "null"], description: "Edges between two triangles that face opposite ways." },
+    unchecked: {
+      type: ["string", "null"],
+      enum: [...MESH_UNCHECKED, null],
+      description:
+        "Why they were not counted. `too_large`: over two million triangles, " +
+        "or as good as. `unreadable`: something in the file that is not a " +
+        "plain mesh.",
+    },
+  },
+  examples: [{ openEdges: 4, sharedEdges: 0, flippedEdges: 0, unchecked: null }],
 } as const;
 
 /** The refusals every authenticated endpoint can answer with. */
@@ -193,6 +218,7 @@ const STORY_SCHEMA = {
             "something in the file that is not a plain closed mesh.",
           examples: [null],
         },
+        mesh: MESH_SCHEMA,
         url: {
           type: "string",
           description:
@@ -313,6 +339,7 @@ const LIBRARY_SCHEMA = {
         size: { type: "integer", description: "Bytes." },
         mimeType: { type: "string", examples: ["model/stl"] },
         dims: { type: ["string", "null"], examples: ["41 × 22 × 9 mm"] },
+        mesh: MESH_SCHEMA,
         url: { type: "string", examples: ["/api/library/7/model"] },
       },
     },

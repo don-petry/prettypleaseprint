@@ -502,6 +502,54 @@ check("nor a surface, a lattice, or an object kept off the plate",
       volumeOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20), extra: "<b:beamlattice/>" }), one)) === null &&
       volumeOf("c.3mf", threeMfOf(cube1, `<item objectid="1" printable="0"/>`)) === null);
 
+section("edges that do not join two triangles");
+
+/** What is said about an accepted file's edges: "open/shared/flipped", or why they were not counted. */
+const edgesOf = (name: string, bytes: Uint8Array) => {
+  const { meshOpenEdges: open, meshSharedEdges: shared, meshFlippedEdges: flipped, meshUnchecked: unchecked } = ok(inspectModel(name, bytes))!.edges;
+  if ([open, shared, flipped].some((n) => (n === null) !== (unchecked !== null))) return "not one answer";
+  return unchecked ?? `${open}/${shared}/${flipped}`;
+};
+const flaws = (tris: Tri[]) => edgesOf("shape.stl", stlOf(tris));
+const says = (name: string, said: string | undefined, wanted: string) => check(name, said === wanted, `${said}, not ${wanted}`);
+
+says("a clean model has none", flaws(cube(20)), "0/0/0");
+says("nor has one that is inside out", flaws(flip(cube(20))), "0/0/0");
+says("nor parts that cross, or one inside the other", flaws([...crossing, ...shift(cavity, 100)]), "0/0/0");
+says("a triangle missing leaves three open edges", flaws(cube(20).slice(1)), "3/0/0");
+says("a whole side missing leaves its four", flaws(cube(20).slice(2)), "4/0/0");
+says("holes far apart are all counted", flaws([0, 40, 80].flatMap((x) => shift(cube(20), x).slice(2))), "12/0/0");
+says("one triangle alone is open all round", flaws(cube(20).slice(0, 1)), "3/0/0");
+says("and so is every one that touches nothing", flaws(Array.from({ length: 500 }, (_, i) => shift(cube(20).slice(0, 1), 30 * i)).flat()), "1500/0/0");
+says("two cubes meeting along an edge share it", flaws([...cube(20), ...shift(cube(20), 20, 20)]), "0/1/0");
+says("a fin on a cube has two open edges and shares the third", flaws([...cube(20), [0, 0, 0, 20, 0, 0, 10, -9, 0]]), "2/1/0");
+says("a cube given twice over shares all its edges", flaws([...cube(20), ...cube(20)]), "0/18/0");
+says("corners that nearly meet leave both sides open", flaws(cube(20).map((t, n) => (n === 0 ? t.map((v) => v + 0.001) : t))), "6/0/0");
+says("a triangle wound the wrong way faces against its three neighbours", flaws(cube(20).map((t, n) => (n === 3 ? flip([t])[0]! : t))), "0/0/3");
+says("a sliver that has collapsed to a line is passed over", flaws([...cube(20), [0, 0, 0, 0, 0, 0, 20, 0, 0]]), "0/0/0");
+says("an ASCII STL counts the same", edgesOf("a.stl", asciiOf(cube(20).slice(1))), "3/0/0");
+says("so does a 3MF", edgesOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20).slice(1) }), one)), "3/0/0");
+says("where every part counts, and each time it is placed",
+     edgesOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20).slice(1) }) + meshXml({ id: 2, tris: cube(20).slice(2) }),
+                                `${one}<item objectid="2"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>`)), "10/0/0");
+says("a coordinate that is not a number leaves them uncounted", flaws(nan), "unreadable");
+says("and so does a 3MF that holds more than its triangles",
+     edgesOf("c.3mf", threeMfOf(meshXml({ id: 1, tris: cube(20), extra: "<b:beamlattice/>" }), one)), "unreadable");
+says("a mesh past the stated size is not checked, and says so", edgesOf("huge.stl", tooMany), "too_large");
+says("one of more parts than are compared is", flaws(crowd), "0/0/0");
+check("a flawed model is accepted like any other", why(inspectModel("open.stl", stlOf(cube(20).slice(1)))) === "accepted");
+// A wavy sheet of as many triangles as are checked: the most the tables hold.
+const wide = 1000;
+const sheet = new Uint8Array(84 + MAX_VOLUME_TRIANGLES * 50);
+const sheetView = new DataView(sheet.buffer);
+sheetView.setUint32(80, MAX_VOLUME_TRIANGLES, true);
+for (let t = 0; t < MAX_VOLUME_TRIANGLES; t++) {
+  const x = (t >> 1) % wide, y = Math.floor((t >> 1) / wide);
+  const at = t % 2 ? [[x, y], [x + 1, y + 1], [x, y + 1]] : [[x, y], [x + 1, y], [x + 1, y + 1]];
+  at.forEach(([u, v], c) => [u!, v!, (u! * v!) % 7].forEach((n, i) => sheetView.setFloat32(84 + t * 50 + 12 + c * 12 + i * 4, n, true)));
+}
+says("one of exactly that size is", edgesOf("sheet.stl", sheet), `${4 * wide}/0/0`);
+
 section("roughly how long resin takes, and what it costs");
 
 const timing = { layerMm: 0.05, layerSeconds: 9, bottomLayers: 5, bottomSeconds: 40, finishMinutes: 30 };

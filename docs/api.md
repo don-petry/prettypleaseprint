@@ -78,7 +78,7 @@ none of these.
 | `GET` | `/api/models/{id}` | The model's bytes. |
 | `GET` | `/api/library` | The shared library, newest first. `?q=` searches titles; `?retired=true` finds an admin the retired ones. |
 | `POST` | `/api/library` | Add a model: multipart with a file, or JSON with a `storyId` whose file to copy. *Admins.* |
-| `GET` | `/api/library/{id}` | One entry. |
+| `GET` | `/api/library/{id}` | One entry. An admin also gets `file.mesh`, as on a ticket: how many edges are open, shared by more than two triangles or flipped. |
 | `PATCH` | `/api/library/{id}` | Change what it says, or retire and restore it with `retired`. *Admins.* |
 | `POST` | `/api/library/{id}/request` | Open a request for it: an upload's fields, without the file. |
 | `GET` | `/api/library/{id}/model` | The entry's bytes. |

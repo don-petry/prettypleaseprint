@@ -378,6 +378,13 @@ model Story {
   volumeMinMm3  Float?
   volumeMaxMm3  Float?
   volumeUnknown String?
+  /// How many edges are open, shared by more than two triangles, or between
+  /// two that face opposite ways; or why they were not counted (MESH_UNCHECKED
+  /// in src/lib/mesh-volume.ts). All null on a ticket from before this.
+  meshOpenEdges    Int?
+  meshSharedEdges  Int?
+  meshFlippedEdges Int?
+  meshUnchecked    String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -415,6 +422,11 @@ model LibraryModel {
   mimeType   String
   storageKey String  @unique
   dims       String?
+  /// As on a ticket.
+  meshOpenEdges    Int?
+  meshSharedEdges  Int?
+  meshFlippedEdges Int?
+  meshUnchecked    String?
 
   retiredAt DateTime?
   createdAt DateTime  @default(now())

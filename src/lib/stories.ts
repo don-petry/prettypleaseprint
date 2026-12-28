@@ -161,6 +161,10 @@ export const STORY_FIELDS = {
   volumeMinMm3: true,
   volumeMaxMm3: true,
   volumeUnknown: true,
+  meshOpenEdges: true,
+  meshSharedEdges: true,
+  meshFlippedEdges: true,
+  meshUnchecked: true,
   resin: true,
   sourceUrl: true,
   createdAt: true,
@@ -669,6 +673,7 @@ export async function requeueStory(
       mimeType: true, storageKey: true, dims: true, sourceUrl: true, uploaderId: true,
       sizeX: true, sizeY: true, sizeZ: true,
       volumeMm3: true, volumeMinMm3: true, volumeMaxMm3: true, volumeUnknown: true,
+      meshOpenEdges: true, meshSharedEdges: true, meshFlippedEdges: true, meshUnchecked: true,
       modelPageUrl: true
     },
   });
@@ -760,6 +765,10 @@ export async function requeueStory(
       volumeMinMm3: src.volumeMinMm3,
       volumeMaxMm3: src.volumeMaxMm3,
       volumeUnknown: src.volumeUnknown,
+      meshOpenEdges: src.meshOpenEdges,
+      meshSharedEdges: src.meshSharedEdges,
+      meshFlippedEdges: src.meshFlippedEdges,
+      meshUnchecked: src.meshUnchecked,
       // The same model from the same place; a reprint did not stop having come
       // from there.
       sourceUrl: src.sourceUrl,

@@ -471,6 +471,17 @@
     "turn": "Turned 90° on the plate, it fits.",
     "otherwise": "Turning it 90° on the plate is not enough. Scaling it down or tilting it may make it fit."
   },
+  "mesh": {
+    "lead": "The surface of this model has flaws that can slice badly:",
+    "open": "{count, plural, one {# open edge} other {# open edges}}, at the rim of a hole",
+    "shared": "{count, plural, one {# edge} other {# edges}} shared by more than two triangles",
+    "flipped": "{count, plural, one {# edge} other {# edges}} between triangles that face opposite ways",
+    "repair": "Many slicers repair small flaws by themselves. Look through the sliced layers before printing.",
+    "unchecked": {
+      "too_large": "This model is too large to be checked for holes and other flaws in its surface.",
+      "unreadable": "This model was not checked for holes and other flaws in its surface: its file holds something that is not a plain mesh."
+    }
+  },
   "resin": {
     "title": "Rough estimates",
     "about": "about {value}",
