@@ -17,7 +17,7 @@ export const POST = withActor<{ id: string }>(async (request, actor, params) => 
   const body = await jsonBody(request);
   const done = await changeStoryPriority(actor, id, body.priority);
   return ok({
-    story: await storyResource(await getStory(actor, id)),
+    story: await storyResource(await getStory(actor, id), actor),
     changed: { from: done.from, to: done.to, unchanged: done.unchanged },
   });
 });

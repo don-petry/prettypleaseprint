@@ -22,7 +22,7 @@ export const POST = withActor<{ id: string }>(
     const body = await jsonBody(request);
     const done = await flagStory(actor, storyId, body.reason);
     return ok({
-      story: await storyResource(await getStory(actor, storyId)),
+      story: await storyResource(await getStory(actor, storyId), actor),
       reason: done.reason,
       notified: done.uploaderName,
     });
@@ -35,7 +35,7 @@ export const DELETE = withActor<{ id: string }>(
     const storyId = storyIdOr400(id);
     const done = await clearFlag(actor, storyId);
     return ok({
-      story: await storyResource(await getStory(actor, storyId)),
+      story: await storyResource(await getStory(actor, storyId), actor),
       notified: done.uploaderName,
     });
   },

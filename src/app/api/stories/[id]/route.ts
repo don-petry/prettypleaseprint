@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 export const GET = withActor<{ id: string }>(async (_request, actor, { id }) => {
   const story = await getStory(actor, storyIdOr400(id));
-  return ok(await storyResource(story));
+  return ok(await storyResource(story, actor));
 });
 
 export const DELETE = withActor<{ id: string }>(async (_request, actor, { id }) => {

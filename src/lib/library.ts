@@ -70,6 +70,10 @@ const LIBRARY_FIELDS = {
   fileSize: true,
   mimeType: true,
   dims: true,
+  meshOpenEdges: true,
+  meshSharedEdges: true,
+  meshFlippedEdges: true,
+  meshUnchecked: true,
   retiredAt: true,
   createdAt: true,
   updatedAt: true,
@@ -255,6 +259,7 @@ async function addEntry(
         mimeType: MIME_FOR[extension] ?? "application/octet-stream",
         storageKey,
         dims: inspection.dims,
+        ...inspection.edges,
       },
       select: LIBRARY_FIELDS,
     });

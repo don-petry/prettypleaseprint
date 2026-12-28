@@ -17,7 +17,7 @@ export const POST = withActor<{ id: string }>(
     const { reason } = await jsonBody(request);
     const done = await declineStory(actor, storyId, reason);
     return ok({
-      story: await storyResource(await getStory(actor, storyId)),
+      story: await storyResource(await getStory(actor, storyId), actor),
       moved: { from: done.from, to: done.to },
       notified: done.uploaderName,
     });

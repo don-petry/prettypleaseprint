@@ -11,6 +11,7 @@ import { VIEWER_MAX_BYTES } from "@/lib/upload-limits";
 import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { bytesVoice, getClientMessages } from "@/i18n/server";
 import { AppHeader } from "@/components/app-header";
+import { MeshNote } from "@/components/mesh-note";
 import { ModelViewer } from "@/components/model-viewer";
 import { Button, Fact, Input, Label, Notice } from "@/components/ui";
 import { Toast } from "@/components/toast";
@@ -74,6 +75,7 @@ export default async function LibraryEntryPage({
               <span aria-hidden className="font-mono text-[15px] leading-none">↓</span>
               {t("download")}
             </a>
+            {user.role === "admin" && <MeshNote model={entry} />}
           </div>
 
           <div>

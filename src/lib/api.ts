@@ -211,20 +211,42 @@ export async function jsonBody(request: Request): Promise<Record<string, unknown
  * `file.url` is the download route, not a signed storage URL. The bytes are
  * proxied through the app on purpose — see `src/app/api/models/[id]/route.ts`.
  *
+ * `file.mesh` is for the admins, as the note on the ticket is, so every caller
+ * says who is reading. It is left out for anyone else.
+ *
  * `estimate` is worked out from the owner's settings as they are now, which is
  * why this reads them.
  */
-export async function storyResource(story: StoryRow) {
-  return describeStory(story, resinSettings(await effectiveSettings()));
+export async function storyResource(story: StoryRow, reader: Reader) {
+  return describeStory(story, reader, resinSettings(await effectiveSettings()));
 }
 
 /** Many of them, on one reading of the settings. */
-export async function storyResources(stories: StoryRow[]) {
+export async function storyResources(stories: StoryRow[], reader: Reader) {
   const resin = resinSettings(await effectiveSettings());
-  return stories.map((story) => describeStory(story, resin));
+  return stories.map((story) => describeStory(story, reader, resin));
 }
 
-function describeStory(story: StoryRow, resin: ResinSettings) {
+/** Whoever the answer goes to: a person, or the request token. */
+type Reader = { role: string };
+
+/** What was found in the mesh. Null inside `mesh` for one from before it was looked at. */
+function meshFor(
+  reader: Reader,
+  row: Pick<StoryRow, "meshOpenEdges" | "meshSharedEdges" | "meshFlippedEdges" | "meshUnchecked">,
+) {
+  if (reader.role !== "admin") return {};
+  return {
+    mesh: {
+      openEdges: row.meshOpenEdges,
+      sharedEdges: row.meshSharedEdges,
+      flippedEdges: row.meshFlippedEdges,
+      unchecked: row.meshUnchecked,
+    },
+  };
+}
+
+function describeStory(story: StoryRow, reader: Reader, resin: ResinSettings) {
   return {
     id: story.id,
     ref: storyRef(story.id),
@@ -257,6 +279,7 @@ function describeStory(story: StoryRow, resin: ResinSettings) {
           ? null
           : { min: story.volumeMinMm3, max: story.volumeMaxMm3 },
       volumeUnknown: story.volumeUnknown,
+      ...meshFor(reader, story),
       url: `/api/models/${story.id}`,
     },
     estimate: resinEstimate(story, resin),
@@ -277,7 +300,7 @@ function describeStory(story: StoryRow, resin: ResinSettings) {
 }
 
 /** A library entry, field by field for the same reason. */
-export function libraryResource(entry: LibraryRow) {
+export function libraryResource(entry: LibraryRow, reader: Reader) {
   return {
     id: entry.id,
     title: entry.title,
@@ -290,6 +313,7 @@ export function libraryResource(entry: LibraryRow) {
       size: entry.fileSize,
       mimeType: entry.mimeType,
       dims: entry.dims,
+      ...meshFor(reader, entry),
       url: `/api/library/${entry.id}/model`,
     },
     // The pages a person would open, so a search result can link to them.

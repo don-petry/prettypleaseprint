@@ -323,6 +323,15 @@ async function main() {
   const storySchema = doc.components?.schemas?.Story as { properties?: { file?: { properties?: Record<string, unknown> } } };
   check("and the document describes it", Boolean(storySchema?.properties?.file?.properties?.sizeMm));
 
+  await db.story.update({ where: { id: mine.id }, data: { meshOpenEdges: 4, meshSharedEdges: 1, meshFlippedEdges: 0 } });
+  type Meshed = { file: Record<string, unknown> };
+  const forOwner = await ruben.json<Meshed>(`${APP}/api/stories/${mine.id}`);
+  check("the printer owner is told of flaws in the mesh",
+        JSON.stringify(forOwner.body.file.mesh) === JSON.stringify({ openEdges: 4, sharedEdges: 1, flippedEdges: 0, unchecked: null }),
+        JSON.stringify(forOwner.body.file));
+  check("the requester is not", !("mesh" in (await client.json<Meshed>(`${APP}/api/stories/${mine.id}`)).body.file));
+  check("and the document says so", Boolean(storySchema?.properties?.file?.properties?.mesh));
+
   type Estimated = {
     file: { volumeMm3: number | null; volumeRangeMm3: { min: number; max: number } | null; volumeUnknown: string | null };
     estimate: {

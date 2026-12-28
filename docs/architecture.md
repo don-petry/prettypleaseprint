@@ -136,12 +136,29 @@ there is neither (`volumeUnknown`).
   beyond plain triangles (a lattice, a surface, an object marked as not
   printed) makes the whole file unknown (`unreadable`).
 
-It is measured once, on arrival. `scripts/remeasure-volumes.ts` measures every
-ticket's file again, for when this gets better
-([Measuring the models again](deployment.md#measuring-the-models-again)). The
-library stores no volume: an entry's file is measured when it is requested.
+The same pass counts the edges that do not join two triangles as a closed
+surface does: used by one (`meshOpenEdges`), by more than two
+(`meshSharedEdges`), or by two that face opposite ways (`meshFlippedEdges`).
 
-`npm run verify:models` covers all of this with 159 checks, including a PDF and
+- **It is a note to the admins and never a refusal.** Slicers close small holes
+  by themselves and the app cannot tell which will. So whoever slices the model
+  sees the counts, on a ticket still to be printed, on a library entry and as
+  `file.mesh` in the API; whoever asked for it does not.
+- **A clean model shows nothing**, and so does one from before this was counted.
+  One that was not checked says so and why (`meshUnchecked`): the limits above
+  hold here too, and hardly any more memory is used than the volume took. Past
+  about 700,000 triangles, a file whose triangles hardly touch each other is not
+  counted either.
+- **It is about edges and nothing else.** Walls too thin to print, or parts that
+  run through each other, are not flaws of this kind and are not mentioned.
+
+Both are measured once, on arrival. `scripts/remeasure-volumes.ts` reads every
+file again, for when this gets better
+([Measuring the models again](deployment.md#measuring-the-models-again)). The
+library stores the edges and no volume: that is measured when an entry is
+requested.
+
+`npm run verify:models` covers all of this with 182 checks, including a PDF and
 an ELF binary renamed `.stl`, an STL that lies about its triangle count, a
 traversal path inside a 3MF, and a zip bomb.
 

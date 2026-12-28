@@ -79,7 +79,7 @@ export const GET = withActor(async (request, actor) => {
   });
 
   return ok({
-    stories: await storyResources(stories),
+    stories: await storyResources(stories, actor),
     // Null on the last page. Feed it back as `?before=` for the next one.
     nextCursor,
   });
