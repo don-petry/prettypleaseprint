@@ -126,6 +126,16 @@ export async function AdminActions({
               <span className="text-[14px] text-ink">
                 {t("declineConfirm")}
               </span>
+              <label htmlFor={`decline-reason-${storyId}`} className="sr-only">
+                {t("declineReason")}
+              </label>
+              <input
+                id={`decline-reason-${storyId}`}
+                name="reason"
+                maxLength={200}
+                placeholder={t("declinePlaceholder")}
+                className="min-w-[180px] flex-1 rounded-[8px] border-[3px] border-ink bg-porcelain px-[11px] py-[7px] text-[14px] text-ink placeholder:text-ink-3"
+              />
               <button
                 type="submit"
                 className="stamp cursor-pointer rounded-chip border-[3px] border-ink bg-cherry-dk px-[15px] py-[7px] text-[13.5px] font-bold text-cream"

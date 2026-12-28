@@ -6,7 +6,7 @@ import { COLOR_MODES, STORY_PRIORITIES, TIPS, WishSchema } from "@/lib/catalog";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, formatBytes } from "@/lib/models";
 import { FLOW } from "@/lib/scope";
 import { IMPORT_SOURCES } from "@/lib/import-source";
-import { BodySchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
+import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
 import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 
@@ -94,6 +94,10 @@ const STORY_SCHEMA = {
     status: { type: "string", enum: [...FLOW, "Declined"] },
     flagged: { type: "boolean" },
     flagReason: { type: ["string", "null"] },
+    declineReason: {
+      type: ["string", "null"],
+      description: "Why it was declined, if the printer owner said. Always null on a ticket that was not.",
+    },
     quantity: { type: "integer", minimum: 1 },
     priority: {
       type: "string",
@@ -423,6 +427,7 @@ export async function buildOpenApiDocument() {
         Wish: jsonSchema(WishSchema),
         LibraryEntry: jsonSchema(LibraryEntrySchema),
         FlagReason: jsonSchema(z.object({ reason: ReasonSchema })),
+        DeclineReason: jsonSchema(z.object({ reason: DeclineReasonSchema.nullish() })),
         CommentBody: jsonSchema(z.object({ body: BodySchema })),
         ...authHalf.schemas,
       },
@@ -649,8 +654,19 @@ export async function buildOpenApiDocument() {
           description:
             "Terminal, and reachable only from `Requested`. Once the printer " +
             "owner has said yes, saying no is a conversation rather than a " +
-            "state change.",
+            "state change. The reason is optional, and so is the body; when " +
+            "there is one the uploader sees it on the ticket and in the " +
+            "notification.",
           parameters: [storyIdParam],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/DeclineReason" },
+                example: { reason: "It is taller than the printer can go." },
+              },
+            },
+          },
           responses: {
             "200": storyResponse("Declined, and the uploader was told.", {
               moved: {
@@ -659,6 +675,7 @@ export async function buildOpenApiDocument() {
               },
               notified: { type: "string" },
             }),
+            "400": errorResponse("The reason is too long or not text, and nothing was declined."),
             "403": errorResponse("Not the printer owner, or past the point where declining is honest."),
             "404": errorResponse("No such ticket."),
             ...COMMON_ERRORS,

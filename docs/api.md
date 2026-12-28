@@ -61,7 +61,7 @@ no header that names a user.
 | `GET` | `/api/stories/{id}` | One ticket. |
 | `DELETE` | `/api/stories/{id}` | Withdraw your own request. |
 | `POST` | `/api/stories/{id}/advance` | Move it one step along. *Printer owner.* |
-| `POST` | `/api/stories/{id}/decline` | Say no. *Printer owner.* |
+| `POST` | `/api/stories/{id}/decline` | Say no, with a `reason` (up to 200 characters) if you like. *Printer owner.* |
 | `POST` | `/api/stories/{id}/flag` | Flag a model problem, with a reason. *Printer owner.* |
 | `DELETE` | `/api/stories/{id}/flag` | Clear the flag. *Printer owner.* |
 | `GET` `POST` | `/api/stories/{id}/comments` | The conversation on a ticket. |

@@ -837,7 +837,7 @@ async function main() {
       "Printer view · the machine by the window", `${printer}’s queue`,
       `${waitingCount} ${waitingCount === 1 ? "ticket is" : "tickets are"} waiting for a yes.`, "Waiting on you",
       "1 print · PETG · Slate · offers A beer", "Accept it", "Flag the model", "What is wrong with the model",
-      "Flag it", "Decline", "Decline this one? It cannot be undone.", "Yes, decline", "Rest of the queue",
+      "Flag it", "Decline", "Decline this one? It cannot be undone.", "Why you are declining it (optional)", "Yes, decline", "Rest of the queue",
       `flagged.stl · ${aylaRow.name} · 3 hours ago`, "Accepted", "needs a look", "Move to Printing",
       "Change the flag", "Clear the flag",
     ]],

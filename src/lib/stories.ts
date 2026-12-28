@@ -88,6 +88,17 @@ export const ReasonSchema = z
   .min(3, "Say what is wrong with it — that is the whole point of a flag.")
   .max(200, "Keep the reason short.");
 
+/**
+ * Why a request was declined. Optional, unlike a flag's: a flag asks the
+ * uploader to do something and is useless without saying what, while "no" is
+ * already an answer. So there is no minimum either, only the same ceiling —
+ * the reason is quoted whole in the notification and its email.
+ */
+export const DeclineReasonSchema = z
+  .string("The reason must be text.")
+  .trim()
+  .max(200, "Keep the reason short.");
+
 export const BodySchema = z
   .string()
   .trim()
@@ -129,6 +140,7 @@ export const STORY_FIELDS = {
   status: true,
   flagged: true,
   flagReason: true,
+  declineReason: true,
   quantity: true,
   priority: true,
   material: true,
@@ -404,9 +416,19 @@ export async function advanceStory(actor: Actor, id: number) {
 /**
  * Decline. Terminal, and only reachable from `Requested` — once the printer
  * owner has said yes, saying no is a conversation, not a state change.
+ *
+ * `rawReason` may be left out, null or blank, which all mean "none given".
+ * One that is given and does not fit refuses the whole decline rather than
+ * being dropped: declining is terminal, so there is no second chance to say it.
  */
-export async function declineStory(actor: Actor, id: number) {
+export async function declineStory(actor: Actor, id: number, rawReason?: unknown) {
   const story = await loadForAdmin(actor, id);
+
+  const parsed = DeclineReasonSchema.safeParse(rawReason ?? "");
+  if (!parsed.success) {
+    throw problem(400, parsed.error.issues[0]?.message ?? "Check the reason.");
+  }
+  const reason = parsed.data || null;
 
   try {
     assertTransition(actor, story.status, "Declined");
@@ -414,19 +436,21 @@ export async function declineStory(actor: Actor, id: number) {
     asProblem(e);
   }
 
-  await db.story.update({ where: { id: story.id }, data: { status: "Declined" } });
+  await db.story.update({ where: { id: story.id }, data: { status: "Declined", declineReason: reason } });
 
   await notify({
     recipientId: story.uploaderId,
     actorId: actor.id,
     storyId: story.id,
-    message: { key: "storyDeclined", values: { actor: firstName(actor.name), title: story.title } },
+    message: reason
+      ? { key: "storyDeclinedReason", values: { actor: firstName(actor.name), title: story.title, reason } }
+      : { key: "storyDeclined", values: { actor: firstName(actor.name), title: story.title } },
   });
   await record({
     action: "story.declined",
     actor,
     subject: storyRef(story.id),
-    detail: { title: story.title },
+    detail: { title: story.title, ...(reason ? { reason } : {}) },
   });
 
   refresh(story.id);
