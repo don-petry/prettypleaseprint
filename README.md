@@ -52,6 +52,12 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   the usual form with the file already chosen, and a request that waits for a
   yes like any other. Admins add a model from a file or from a ticket, and
   retire it when it should no longer be asked for.
+- **Or look further from the same box** — where the printer owner has switched
+  it on, the library's search also asks Thingiverse, Cults3D and MyMiniFactory,
+  and shows what they have below the library's own: picture, title, designer,
+  licence and a link. A Thingiverse model can be requested on the spot; the
+  others open on their site. Off by default — see
+  [Searching other sites](docs/deployment.md#searching-other-sites).
 - **Follow it on a board** — Requested → Accepted → Printing → Delivery, one
   step at a time, forwards only. Or Declined, with a reason. Marking it **Done**
   takes it off the board while keeping it in *My orders*, so the rail carries
@@ -219,6 +225,9 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `OIDC_CONFIRM_WITHOUT_AUTH_TIME` | | `true` lets a provider that cannot say when somebody signed in, such as Google, confirm it is you. Weaker, so off when unset. See [what it gives up](docs/deployment.md#a-provider-that-sends-no-auth_time). |
 | `IMPORT_SOURCES` | | `printables`, `thingiverse` or both, comma-separated: lets a request start from a link to a model there instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
 | `THINGIVERSE_TOKEN` | | The App Token of your own Thingiverse app, which `thingiverse` above needs; naming it without one stops the app. Secret. See [A token for Thingiverse](docs/deployment.md#a-token-for-thingiverse). |
+| `SEARCH_SOURCES` | | `thingiverse`, `cults3d`, `myminifactory` or several, comma-separated: lets the library's search box ask those sites too. **Off when unset.** Each needs its credential, and a misspelt name or a missing credential stops the app. See [Searching other sites](docs/deployment.md#searching-other-sites). |
+| `CULTS3D_USERNAME` / `CULTS3D_API_KEY` | with `cults3d` | Your Cults3D nickname and an API key of yours. Secret. |
+| `MYMINIFACTORY_API_KEY` | with `myminifactory` | An API key from MyMiniFactory. Secret. |
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
 | `RESIN_TIMING` | | How long resin takes, for a rough time on resin tickets: `layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30`, every figure needed. **No time is shown when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [Estimates for resin](docs/deployment.md#estimates-for-resin). |
 | `RESIN_COST` | | What resin costs, for a rough cost on the same tickets: `price=35 currency=EUR extraPercent=20`, the price being for a litre. Unset and locked as above. |
@@ -494,9 +503,9 @@ something, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. The fifteen verification suites in
+Issues and pull requests are welcome. The sixteen verification suites in
 `scripts/` are the contract — `verify:models`, `verify:auth`, `verify:sso`, `verify:upload`,
-`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:helper`, `verify:settings`, `verify:api`,
+`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:search`, `verify:helper`, `verify:settings`, `verify:api`,
 `verify:passkey` and `probe:security`. All but `verify:models` run in CI against the built
 container image rather than a dev server. If a change makes one fail, that is the
 change talking.

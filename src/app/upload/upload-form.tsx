@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 
@@ -135,6 +135,7 @@ export function UploadForm({
   again,
   library,
   importSources = [],
+  initialLink = "",
 }: {
   owner: string;
   catalog: CatalogMaterialChoice[];
@@ -143,6 +144,8 @@ export function UploadForm({
   library?: FromLibrary;
   /** The sites this instance imports from. Empty hides the link step entirely. */
   importSources?: ImportSource[];
+  /** A link to start from, looked up as soon as the form opens. */
+  initialLink?: string;
 }) {
   // The words come from the `upload` group the page sends (CLIENT_GROUPS in
   // src/i18n/client-groups.ts): the form's own, the priority names, and the
@@ -183,7 +186,7 @@ export function UploadForm({
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(initialLink);
   const [linked, setLinked] = useState<Linked>({ kind: "idle" });
 
   const [title, setTitle] = useState(again?.title ?? library?.title ?? "");
@@ -287,6 +290,14 @@ export function UploadForm({
       setPhase({ kind: "error", message: t("dropped") });
     }
   }
+
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!initialLink || opened.current) return;
+    opened.current = true;
+    void lookUp();
+    // Once, for the link the page was opened with.
+  }, []);
 
   /**
    * Importing sends the wish and two ids; the server fetches the bytes. There

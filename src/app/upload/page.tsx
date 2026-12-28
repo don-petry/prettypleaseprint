@@ -7,6 +7,7 @@ import { AppHeader } from "@/components/app-header";
 import { Kicker } from "@/components/ui";
 import { Notice } from "@/components/ui";
 import { availableCatalog } from "@/lib/catalog-data";
+import { identifySource } from "@/lib/import-source";
 import { importSources } from "@/lib/settings";
 import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { getClientMessages } from "@/i18n/server";
@@ -14,8 +15,18 @@ import { UploadForm } from "./upload-form";
 
 export const dynamic = "force-dynamic";
 
-export default async function UploadPage() {
-  const user = await requireUser("/upload");
+/**
+ * `?link=` opens the form with a model's page already looked up, which is how
+ * a search result is requested. Only a link the form would take is passed on.
+ */
+export default async function UploadPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { link } = await searchParams;
+  const asked = typeof link === "string" ? link : "";
+  const user = await requireUser(asked ? `/upload?${new URLSearchParams({ link: asked })}` : "/upload");
   const [owner, catalog, activeBenefits, sources, t, formMessages] = await Promise.all([
     printerName(),
     availableCatalog(),
@@ -61,6 +72,7 @@ export default async function UploadPage() {
               catalog={catalog}
               benefits={benefits}
               importSources={sources}
+              initialLink={identifySource(asked, sources) ? asked : ""}
             />
           </NextIntlClientProvider>
         ) : (

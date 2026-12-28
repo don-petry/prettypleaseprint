@@ -20,7 +20,8 @@ import { credentialProblem } from "@/lib/import-source";
  * the ones `import.ts` sets out, and two things here make them harder to keep:
  *
  * **The token is this instance's, not the requester's.** `callApi` is the only
- * function that sends it, and only to the API's own origin. It is a header,
+ * function here that sends it, and only to the API's own origin; a search does
+ * the same in `site-search.ts`. It is a header,
  * never part of a URL, so no address that is logged can hold it. Nothing the
  * far end answers is logged either, only a status or an error's cause. Nobody
  * but the operator is told more than that the token was not accepted.

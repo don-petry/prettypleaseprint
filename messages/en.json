@@ -664,6 +664,7 @@
     "lead": "Models somebody has already found and checked. Pick one, choose a material and a colour, and {owner} gets the request like any other.",
     "searchLabel": "Search by title",
     "search": "Search",
+    "searchElsewhere": "Search other sites too",
     "clear": "Clear the search",
     "empty": "Nothing on the shelf yet.",
     "noMatch": "Nothing in the library matches “{q}”.",
@@ -728,6 +729,40 @@
       "cancel": "Cancel",
       "failed": "That did not go through. Try again.",
       "dropped": "The connection dropped. Try again."
+    }
+  },
+  "siteSearch": {
+    "kicker": "The library, and beyond",
+    "title": "Find a model",
+    "lead": "The library comes first: those are checked and ready. After it come models on other sites, which nobody here has looked at yet.",
+    "label": "What are you looking for?",
+    "search": "Search",
+    "clear": "Clear the search",
+    "privacy": "Your words go to {sites}. Your name does not.",
+    "tooShort": "Type at least two letters or digits.",
+    "tooMany": "That is a lot of searches in a few minutes. The library is still here; try the other sites again shortly.",
+    "mine": "In the library",
+    "mineNone": "Nothing in the library matches “{q}”.",
+    "mineAll": "See every match in the library →",
+    "asking": "Asking {site}…",
+    "none": "{site} has nothing that matches “{q}”.",
+    "by": "by {designer}",
+    "noDesigner": "designer not given",
+    "licence": "Licence: {licence}",
+    "noLicence": "licence not given here",
+    "request": "Request",
+    "requestLabel": "Request {title}",
+    "open": "Open on {site} ↗",
+    "openLabel": "Open {title} on {site}",
+    "failed": {
+      "timeout": "{site} took too long to answer.",
+      "unreachable": "{site} could not be reached.",
+      "credential": "{site} did not accept this app’s key. The printer owner has to look at it.",
+      "limited": "{site} is limiting how much this app may ask. Try again in a few minutes.",
+      "resting": "This app has asked {site} a lot lately and is giving it a rest. Try again later.",
+      "challenge": "{site} is asking for a browser check this app cannot answer.",
+      "unreadable": "{site} answered in a way this app does not understand. Its API may have changed.",
+      "refused": "{site} refused the search."
     }
   }
 }

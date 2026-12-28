@@ -21,6 +21,7 @@ import { initialsFor } from "@/lib/tokens";
 import { FRESH_AUTH_SECONDS } from "@/lib/auth-rules";
 import { isBuildPhase } from "@/lib/runtime";
 import { enabledSources } from "@/lib/import-source";
+import { searchSources } from "@/lib/search-source";
 import { requestToken } from "@/lib/request-token";
 import { DEFAULT_PRODUCT_NAME, effectiveSettings } from "@/lib/settings";
 import {
@@ -75,6 +76,8 @@ const isLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(
 // misspelt IMPORT_SOURCES throws by name on the first request instead of
 // quietly meaning "off" — see `enabledSources`.
 if (!isBuildPhase) enabledSources();
+// The same for SEARCH_SOURCES, and for a site it names without its credential.
+if (!isBuildPhase) searchSources();
 // The same for a REQUEST_TOKEN too short to be a secret.
 if (!isBuildPhase) requestToken();
 

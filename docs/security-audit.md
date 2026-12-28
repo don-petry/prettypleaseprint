@@ -276,7 +276,7 @@ section 2b.
 | **A07** | Auth Failures | **Pass, after fix 1.** Passwords: ≥10 characters, breach-checked against HIBP by k-anonymity, guessing capped at 10/min per IP. No user enumeration — a wrong password and an invented username give byte-identical responses, and an unknown username still pays for a hash so the wall clock does not answer either. Set-password links single-use, 30-minute TTL, hashed at rest, and they establish **no session**. Setting a password revokes the sessions the old one opened. Off-site redirect targets refused, both via `?next=` and via the API's `callbackURL` — decided by resolving the target against a sentinel origin rather than by matching its prefix, because `/\evil.example` passes “starts with / and not //” and then resolves off-site. That is fix 8 below. Sign-out kills the session server-side. A bearer token is the session token rather than a separate credential: an invented one grants nothing, and sign-out revokes the token at the same instant it revokes the cookie — probed, because a token that outlived sign-out would be a way back into an account whose owner believes they have left. See the section below. |
 | **A08** | Integrity Failures | **Pass.** `role`, `initials` and `invitedById` cannot be set from the request body: declared `input: false`, and Better Auth refuses the whole sign-up with `FIELD_NOT_ALLOWED` rather than silently trimming it. A chosen `id` and a posted `emailVerified` reach the endpoint undeclared and are overruled server-side from the invite. Both halves probed. On upload, `uploaderId` comes from the session and a posted `status` is ignored, both probed. Storage keys are generated, never derived from the filename. Lockfile committed. |
 | **A09** | Logging & Monitoring | **Pass.** An append-only `AuditEvent` table records invitations sent, resent, revoked, accepted and *rejected*; access revoked and restored; password resets requested and completed; sign-in and sign-out; story creation and refused uploads. The client address is recorded only from a header the deployment has explicitly named as trustworthy (`TRUST_PROXY_HEADERS`), and no address at all otherwise — a blank rather than a fiction. Rows are denormalised (`actorEmail`, `subject`) so the trail still reads correctly after the user or story it refers to is deleted, and a probe asserts no token or secret reaches `detail`. |
-| **A10** | SSRF | **Pass.** A link-local `callbackURL` (`169.254.169.254`) is refused. One feature makes an outbound request because a requester asked — importing a model from a link, off by default — and the requester never chooses its address: see [Importing from a link](#importing-from-a-link). |
+| **A10** | SSRF | **Pass.** A link-local `callbackURL` (`169.254.169.254`) is refused. One feature makes an outbound request because a requester asked — importing a model from a link, off by default — and the requester never chooses its address: see [Importing from a link](#importing-from-a-link). [Searching other sites](#searching-other-sites) was added later, under the same rule. |
 
 ## A07 with passwords in the picture
 
@@ -969,6 +969,31 @@ with the guard removed before the check was believed.
 - **`IMPORT_THINGIVERSE_BASE` does the same, and is sent the token.** Same
   reasoning, higher price: whoever sets it chooses who is given
   `THINGIVERSE_TOKEN`. Somebody who can set it can already read the token.
+
+## Searching other sites
+
+Added later, and the second thing that calls other servers on a signed-in
+person's say-so. Off unless `SEARCH_SOURCES` names a site. Every row is asserted
+by `npm run verify:search`.
+
+| The risk | What stops it |
+| --- | --- |
+| A search makes the server request an address of somebody's choosing | The words are the only input. They go in a GraphQL variable, a query parameter or one encoded path segment, to a fixed origin. A search with no letters or digits in it, `..` included, is not sent. Redirects are an error. |
+| The picture route is used to reach something else | It takes only an address signed with this instance's secret when a search returned it, on an exact list of hosts, checked again when it is fetched. Forged, altered and internal addresses are refused with nothing asked. |
+| A picture is not one | At most 2 MB, and a PNG, JPEG, GIF, WebP or AVIF by its first bytes. The type sent on is the one found, with `nosniff`. SVG is refused. |
+| A result carries script, or a link to somewhere else | Text is rendered as text, on one line and without direction controls. A link has to be on the site's own origin over HTTPS. The policy in `csp.ts` did not change. |
+| A credential leaks | Read on the server, sent only to its own site's API, and never to a picture host. Log lines hold a site and a status or an error's code: no address, message or words. |
+| Somebody searches in a loop | Limits per person and per site, and answers kept for ten minutes. |
+| The sites learn who is searching | They get the words, the instance's credential and the app's name. No cookie, referrer or forwarded address. |
+
+**Accepted, and worth knowing:**
+
+- **It is a `GET`.** A search is an address, so it works without JavaScript, and
+  a link on another page can therefore start one in the name of whoever follows
+  it. It shows them results and spends one of their twenty.
+- **The limits are in memory**, per process, and a restart forgets them.
+- **`SEARCH_BASE` moves every address to one stand-in**, which is sent all three
+  credentials. The reasoning is that of `IMPORT_THINGIVERSE_BASE`.
 - **`cdn.thingiverse.com` is what was observed, not what was promised.** It is
   the host downloads redirect to. If that changes, importing from Thingiverse
   stops, and the log names the host it was sent to.

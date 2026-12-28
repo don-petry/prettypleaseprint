@@ -664,6 +664,7 @@
     "lead": "Des modèles que quelqu’un a déjà trouvés et vérifiés. Choisissez-en un, une matière et une couleur, et {owner} reçoit la demande comme n’importe quelle autre.",
     "searchLabel": "Chercher par titre",
     "search": "Chercher",
+    "searchElsewhere": "Chercher aussi ailleurs",
     "clear": "Effacer la recherche",
     "empty": "Rien sur l’étagère pour l’instant.",
     "noMatch": "Rien dans la bibliothèque ne correspond à « {q} ».",
@@ -728,6 +729,40 @@
       "cancel": "Annuler",
       "failed": "Ça n’est pas passé. Réessayez.",
       "dropped": "La connexion a été coupée. Réessayez."
+    }
+  },
+  "siteSearch": {
+    "kicker": "La bibliothèque, et au-delà",
+    "title": "Trouver un modèle",
+    "lead": "La bibliothèque d’abord : ces modèles sont vérifiés et prêts. Viennent ensuite des modèles d’autres sites, que personne ici n’a encore regardés.",
+    "label": "Que cherchez-vous ?",
+    "search": "Chercher",
+    "clear": "Effacer la recherche",
+    "privacy": "Vos mots sont envoyés à {sites}. Votre nom, non.",
+    "tooShort": "Tapez au moins deux lettres ou chiffres.",
+    "tooMany": "Cela fait beaucoup de recherches en quelques minutes. La bibliothèque reste disponible ; réessayez les autres sites sous peu.",
+    "mine": "Dans la bibliothèque",
+    "mineNone": "Rien dans la bibliothèque ne correspond à « {q} ».",
+    "mineAll": "Voir tous les résultats de la bibliothèque →",
+    "asking": "Recherche sur {site}…",
+    "none": "{site} n’a rien qui corresponde à « {q} ».",
+    "by": "par {designer}",
+    "noDesigner": "auteur non indiqué",
+    "licence": "Licence : {licence}",
+    "noLicence": "licence non indiquée ici",
+    "request": "Demander",
+    "requestLabel": "Demander {title}",
+    "open": "Ouvrir sur {site} ↗",
+    "openLabel": "Ouvrir {title} sur {site}",
+    "failed": {
+      "timeout": "{site} a mis trop de temps à répondre.",
+      "unreachable": "{site} est injoignable.",
+      "credential": "{site} n’a pas accepté la clé de cette application. C’est à la personne qui s’occupe de l’imprimante de vérifier.",
+      "limited": "{site} limite le nombre de demandes de cette application. Réessayez dans quelques minutes.",
+      "resting": "Cette application a beaucoup sollicité {site} et fait une pause. Réessayez plus tard.",
+      "challenge": "{site} demande une vérification de navigateur à laquelle cette application ne peut pas répondre.",
+      "unreadable": "{site} a répondu d’une façon que cette application ne comprend pas. Son API a peut-être changé.",
+      "refused": "{site} a refusé la recherche."
     }
   }
 }

@@ -93,6 +93,17 @@ Notable changes. Every entry names a released version; deployments pin
   Thingiverse's API and nowhere else. No migration. Before rolling back, take
   `thingiverse` out of `IMPORT_SOURCES`: v0.5.0 does not know the name and
   would not start serving with it there.
+- **Search other model sites from the library's box.** Set `SEARCH_SOURCES` to
+  any of `thingiverse`, `cults3d` and `myminifactory`, and **Search other sites
+  too** shows the library's matches and then each site's, with picture, title,
+  designer, licence and a link. **Request** on a Thingiverse model opens the form
+  with its files listed, where importing from there is on; the others open on
+  their own site. A site that is slow or down is named and the rest still show.
+  Off by default, and each site needs a credential of yours; naming one without
+  it stops the app with a log line that says so. The words go to those sites and
+  nothing about who typed them does. Pictures pass through the app, so the
+  content policy is unchanged. No migration. See
+  [Searching other sites](docs/deployment.md#searching-other-sites).
 - **A token for the owner's own script.** Set `REQUEST_TOKEN`, 32 characters or
   more, and a script can add models to the library and open requests for people
   at `/api/helper`, without signing in as anybody. What it opens waits in
