@@ -68,6 +68,11 @@ export type Measured = {
    * a guess — see src/lib/mesh-volume.ts.
    */
   volume: Volume;
+  /**
+   * Its triangles, for a picture; null when there are too many. Holds on to
+   * the file for as long as it is held itself.
+   */
+  faces: () => Soup[] | null;
 };
 
 export type Inspection =
@@ -82,6 +87,9 @@ const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // "PK\x03\x04"
 
 const startsWith = (b: Uint8Array, sig: number[]) =>
   sig.every((byte, i) => b[i] === byte);
+
+/** How long a binary STL of this many triangles is. */
+export const binaryStlLength = (triangles: number) => 84 + triangles * 50;
 
 /**
  * A binary STL has no magic number, so it is identified structurally: an
@@ -98,7 +106,7 @@ function isBinaryStl(bytes: Uint8Array): boolean {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint32(80, true);
   if (count > MAX_TRIANGLES) return false;
-  return bytes.length === 84 + count * 50;
+  return bytes.length === binaryStlLength(count);
 }
 
 function isAsciiStl(bytes: Uint8Array): boolean {
@@ -122,9 +130,11 @@ export function extensionOf(filename: string): string {
 /**
  * What a parse pass yields. The volume is a function because it is optional
  * and costs memory: it runs only once the file has been accepted, and if it
- * fails the volume is unknown and the upload is unaffected.
+ * fails the volume is unknown and the upload is unaffected. So are the faces,
+ * every triangle where it stands in millimetres, which is what a picture is
+ * drawn from.
  */
-type Mesh = { box: Box; triangles: number; volume: () => Volume };
+type Mesh = { box: Box; triangles: number; volume: () => Volume; faces: () => Soup[] | null };
 
 /** One mesh, standing where its coordinates say, in millimetres. */
 function soupVolume(soup: Soup): Volume {
@@ -167,11 +177,27 @@ function measureBinaryStl(bytes: Uint8Array): Mesh {
     offset += 50;
   }
   // Read out of the file's own bytes each time, so the volume needs no copy.
-  const read: Soup["read"] = (t, out) => {
-    const base = 84 + t * 50 + 12;
-    for (let i = 0; i < 9; i++) out[i] = view.getFloat32(base + i * 4, true);
+  const soup = binaryStlSoup(triangles, () => ({ view, start: 0 }));
+  return { box, triangles, volume: () => soupVolume(soup), faces: () => [soup] };
+}
+
+/**
+ * A binary STL's triangles. `holding` gives a view that holds the file from
+ * `from` to `to`, and where in the file it starts: the whole of it for an
+ * upload, or a part at a time for a file that is on the disk already.
+ */
+export function binaryStlSoup(
+  triangles: number,
+  holding: (from: number, to: number) => { view: DataView; start: number },
+): Soup {
+  return {
+    triangles,
+    read: (t, out) => {
+      const from = binaryStlLength(t);
+      const { view, start } = holding(from, from + 50);
+      for (let i = 0; i < 9; i++) out[i] = view.getFloat32(from - start + 12 + i * 4, true);
+    },
   };
-  return { box, triangles, volume: () => soupVolume({ triangles, read }) };
 }
 
 const countOf = (text: string, re: RegExp): number => {
@@ -192,13 +218,13 @@ function measureAsciiStl(bytes: Uint8Array): Mesh {
   }
   const triangles = Math.floor(vertices / 3);
 
-  const volume = () => {
-    if (triangles > MAX_VOLUME_TRIANGLES) return unknownVolume("too_large");
+  const soup = (): Soup | VolumeUnknown => {
+    if (triangles > MAX_VOLUME_TRIANGLES) return "too_large";
     // Three vertices to every loop, and every one of them a number. A vertex
     // the pattern above passed over ("nan") would shift all that follow it
     // into the wrong triangles.
     if (vertices !== countOf(text, /\bvertex\b/g) || vertices !== 3 * countOf(text, /\bendloop\b/g)) {
-      return unknownVolume("unreadable");
+      return "unreadable";
     }
     const corners = new Float32Array(vertices * 3);
     let at = 0;
@@ -207,14 +233,22 @@ function measureAsciiStl(bytes: Uint8Array): Mesh {
     while ((v = re.exec(text)) !== null) {
       for (let i = 1; i <= 3; i++) corners[at++] = parseFloat(v[i]!);
     }
-    return soupVolume({
+    return {
       triangles,
       read: (t, out) => {
         for (let i = 0; i < 9; i++) out[i] = corners[t * 9 + i]!;
       },
-    });
+    };
   };
-  return { box, triangles, volume };
+  const volume = () => {
+    const mesh = soup();
+    return typeof mesh === "string" ? unknownVolume(mesh) : soupVolume(mesh);
+  };
+  const faces = () => {
+    const mesh = soup();
+    return typeof mesh === "string" ? null : [mesh];
+  };
+  return { box, triangles, volume, faces };
 }
 
 /** 3MF declares its unit on the <model> element; everything becomes mm. */
@@ -437,6 +471,17 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
   if (triangles > MAX_VOLUME_TRIANGLES) meshes = "too_large";
   else if (units.size > 1 || [...parts.values()].some((part) => !part.exact)) meshes = "unreadable";
 
+  // And for the picture, which can do with less: it shows what is there, so an
+  // open or a skipped mesh is no reason to have none.
+  let seen: { obj: Obj3mf; matrix: Mat; scale: number }[] | null = triangles > MAX_VOLUME_TRIANGLES ? null : [];
+  let seenTriangles = 0;
+  const show = (obj: Obj3mf, matrix: Mat, scale: number) => {
+    if (!seen || obj.tris.length === 0) return;
+    seenTriangles += obj.tris.length / 3;
+    if (seenTriangles > MAX_TRIANGLES || seen.length >= MAX_SHELLS) seen = null;
+    else seen.push({ obj, matrix, scale });
+  };
+
   // Walk from each build item down through components, composing transforms and
   // expanding the box with every mesh vertex in its final placed position. A
   // visited set (keyed by part+object at a given depth) plus a depth cap guards
@@ -466,6 +511,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
       else if (meshTriangles > MAX_VOLUME_TRIANGLES || meshes.length >= MAX_SHELLS) meshes = "too_large";
       else meshes.push({ obj, matrix: m, scale: s });
     }
+    show(obj, m, s);
     for (const c of obj.components) {
       const childKey = c.path ? normalizePart(c.path) : partKey;
       walk(childKey, c.objectid, matMul(c.tf, m), depth + 1);
@@ -498,6 +544,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
           expand(box, obj.verts[i]! * part.unitScale, obj.verts[i + 1]! * part.unitScale, obj.verts[i + 2]! * part.unitScale);
           placed++;
         }
+        show(obj, IDENTITY_MAT, part.unitScale);
       }
     }
   }
@@ -529,7 +576,21 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
     }
     return enclosedVolume(all);
   };
-  return placed > 0 ? { box, triangles, volume } : null;
+  const faces = () =>
+    seen &&
+    seen.map(({ obj: { verts, tris }, matrix: m, scale }): Soup => ({
+      triangles: tris.length / 3,
+      read: (t, out) => {
+        for (let c = 0; c < 3; c++) {
+          const at = tris[t * 3 + c]! * 3;
+          const x = verts[at]!, y = verts[at + 1]!, z = verts[at + 2]!;
+          for (let axis = 0; axis < 3; axis++) {
+            out[c * 3 + axis] = (x * m[axis]! + y * m[4 + axis]! + z * m[8 + axis]! + m[12 + axis]!) * scale;
+          }
+        }
+      },
+    }));
+  return placed > 0 ? { box, triangles, volume, faces } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -564,11 +625,8 @@ const round = (n: number) => Math.round(n * 10) / 10;
 // Entry point
 // ---------------------------------------------------------------------------
 
-/**
- * Inspect an uploaded file. Extension, size and content must all agree before
- * anything is stored.
- */
-export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
+/** Read a file whose extension, size and content all agree, or say why not. */
+function readMesh(filename: string, bytes: Uint8Array): { ok: true; format: ModelFormat; mesh: Mesh } | { ok: false; reason: Rejection } {
   if (bytes.length === 0) return { ok: false, reason: "empty" };
   if (bytes.length > MAX_BYTES) return { ok: false, reason: "too_large" };
 
@@ -611,6 +669,28 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
     return { ok: false, reason: "no_geometry" };
   }
 
+  return { ok: true, format, mesh: measured };
+}
+
+/**
+ * A model's triangles, for a picture of it. Null when it is not a model, or is
+ * too large for that. It reads the whole file again, so it wants the same care
+ * as an upload; whoever has just inspected one has them in `faces`.
+ */
+export function facesOf(filename: string, bytes: Uint8Array): Soup[] | null {
+  const read = readMesh(filename, bytes);
+  return read.ok ? read.mesh.faces() : null;
+}
+
+/**
+ * Inspect an uploaded file. Extension, size and content must all agree before
+ * anything is stored.
+ */
+export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
+  const read = readMesh(filename, bytes);
+  if (!read.ok) return read;
+  const { format, mesh: measured } = read;
+
   const size = {
     x: round(measured.box.max[0]! - measured.box.min[0]!),
     y: round(measured.box.max[1]! - measured.box.min[1]!),
@@ -628,6 +708,7 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
 
   return {
     ok: true,
+    faces: measured.faces,
     volume,
     format,
     triangles: measured.triangles,

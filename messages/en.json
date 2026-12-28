@@ -681,6 +681,7 @@
     },
     "preview": {
       "show": "Show it in 3D",
+      "alt": "Picture of {title}",
       "tooLarge": "Too large to preview here ({size})"
     },
     "fields": {

@@ -1497,6 +1497,28 @@ export async function buildOpenApiDocument() {
         },
       },
 
+      "/api/library/{id}/picture": {
+        get: {
+          tags: ["library"],
+          summary: "A still picture of a library model",
+          description:
+            "Drawn by the server, 640 by 480 with a clear background. A model " +
+            "that has none yet is drawn when this is asked for, one at a time.",
+          parameters: [libraryIdParam],
+          responses: {
+            "200": {
+              description: "The picture.",
+              content: { "image/png": { schema: { type: "string", format: "binary" } } },
+            },
+            "304": { description: "The one named in `If-None-Match` is still it." },
+            "404": errorResponse("No such entry, a retired one and you are a member, or a model that cannot be drawn."),
+            "502": errorResponse("The file could not be read from disk."),
+            "503": errorResponse("Too many models are being read at once."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
       "/api/notifications": {
         get: {
           tags: ["activity"],

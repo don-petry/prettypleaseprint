@@ -9,7 +9,7 @@
 | Framework | Next.js 15 (App Router), React 19, TypeScript |
 | Auth | [Better Auth](https://better-auth.com) 1.7 — username/password, passkeys, breach check, admin plugin |
 | Data | Prisma 6 → PostgreSQL 17 |
-| Styling | Tailwind v4; every colour is a theme variable in `globals.css`, none written out where it is used (e-mails excepted: a mail client has no CSS variables) |
+| Styling | Tailwind v4; every colour is a theme variable in `globals.css`, none written out where it is used (e-mails and the library's pictures excepted: neither can read a CSS variable) |
 | Local infra | Docker Compose: Postgres, Mailpit (mail). Model files go to `./data/uploads` — there is no storage service |
 
 Chosen to match the existing house style (`huere-siech` is Next 15 + Prisma,
