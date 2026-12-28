@@ -12,6 +12,9 @@ for `.stl`, `ThreeMFLoader` for `.3mf` — auto-framed, drag to rotate, with an
 idle spin that stops on first touch and never starts under
 `prefers-reduced-motion`.
 
+The files have Z pointing up and three.js has Y, so the model is turned before
+it is measured and framed. Neither loader does that itself.
+
 The handoff's lighting rig is kept exactly: hemisphere, a key at (3,5,4) and a
 cool rim behind. It reads well on filament colours from near-black to bone
 white, which is the whole job. The ground and grid moved to this palette,
