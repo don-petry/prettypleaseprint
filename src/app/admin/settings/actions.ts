@@ -6,6 +6,7 @@ import { auditRow } from "@/lib/audit";
 import { requireAdmin } from "@/lib/authz";
 import { BuildVolumeInput } from "@/lib/build-volume";
 import { db } from "@/lib/db";
+import { credentialProblem } from "@/lib/import-source";
 import { requireFreshAuth } from "@/lib/reauth";
 import { offeredLocales } from "@/i18n/catalogue";
 import { SOURCE_LOCALE } from "@/i18n/locales";
@@ -26,7 +27,7 @@ import {
  * Back to the page with what happened, as a code the page words — never words
  * in the URL, for the reason given in ../mail/actions.ts.
  */
-export type SaveOutcome = "saved" | "unchanged" | "locked" | "invalid" | "unknown";
+export type SaveOutcome = "saved" | "unchanged" | "locked" | "invalid" | "noToken" | "unknown";
 
 function back(outcome: SaveOutcome, field?: SettingKey): never {
   redirect(`/admin/settings?result=${outcome}${field ? `&field=${field}` : ""}`);
@@ -141,6 +142,9 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
   const parsed = SettingsInput.safeParse(raw);
   if (!parsed.success) back("invalid", parsed.error.issues[0]?.path[0] as SettingKey | undefined);
   const input = parsed.data;
+  // Switching on a source that has no credential would put a box on the
+  // request form that can only fail. The page does not offer it either.
+  if (input.importSources?.some((source) => credentialProblem(source))) back("noToken", "importSources");
 
   let changed = true;
   try {

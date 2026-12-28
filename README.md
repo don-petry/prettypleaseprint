@@ -39,10 +39,11 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   rather than its filename, measured for its bounding box, stored on disk
   and never in the web root.
 - **Or paste a link instead** — where the printer owner has switched it on, a
-  request can start from a [Printables](https://www.printables.com) link: the
-  app lists the model's `.stl` and `.3mf` files, you pick one, and the server
-  fetches it. It is then held to exactly what an upload is, and the ticket
-  links back to the model's page. Off by default, because it makes the server
+  request can start from a [Printables](https://www.printables.com) or
+  [Thingiverse](https://www.thingiverse.com) link: the app lists
+  the model's `.stl` and `.3mf` files, you pick one, and the server fetches it.
+  It is then held to exactly what an upload is, and the ticket links back to
+  the model's page. Off by default, because it makes the server
   call somebody else's — see
   [Importing from a link](docs/deployment.md#importing-from-a-link).
 - **Follow it on a board** — Requested → Accepted → Printing → Delivery, one
@@ -205,7 +206,8 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `OIDC_NAME` | | What the button calls it: "Sign in with *the office login*". |
 | `OIDC_SIGNUP` | | `invite` (default — an invitation is still required) or `open` (anyone the provider signs in gets an account). |
 | `OIDC_PROMPT` | | `login` makes the provider ask for credentials every time. For shared machines. |
-| `IMPORT_SOURCES` | | `printables` lets a request start from a Printables link instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
+| `IMPORT_SOURCES` | | `printables`, `thingiverse` or both, comma-separated: lets a request start from a link to a model there instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
+| `THINGIVERSE_TOKEN` | | The App Token of your own Thingiverse app, which `thingiverse` above needs; naming it without one stops the app. Secret. See [A token for Thingiverse](docs/deployment.md#a-token-for-thingiverse). |
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
 | `SOURCE_URL` | | Where this instance's source lives, shown in the footer and on `/about`. **Change it if you modify the code** — see [Licence](#licence). Defaults to the upstream repository. |
 | `PPP_REGISTRY` / `PPP_TAG` | | Which published image to run. Pin `PPP_TAG` to a release (`v0.5.0`) or a commit SHA; either is also how you roll back. |

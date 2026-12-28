@@ -11,7 +11,10 @@
  * it to `printables`. Against a host-run app:
  *
  *   node scripts/stubs/printables-stub.mjs &
- *   IMPORT_PRINTABLES_BASE=http://localhost:4010 npm start
+ *   node scripts/stubs/thingiverse-stub.mjs &
+ *   IMPORT_PRINTABLES_BASE=http://localhost:4010 \
+ *     IMPORT_THINGIVERSE_BASE=http://localhost:4030 \
+ *     THINGIVERSE_TOKEN=stand-in-for-an-app-token npm start
  *
  * Most of this is about refusals. Importing is the one place the app makes a
  * request to somebody else's server because a requester asked, so what matters is less that a good link
@@ -23,6 +26,7 @@
  * DESTRUCTIVE: wipes users, stories and invites. Development database only.
  */
 import "./_env";
+import { execFileSync } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -31,6 +35,7 @@ import {
   enabledSources,
   identifySource,
   parsePrintablesUrl,
+  parseThingiverseUrl,
   trustedSourceLink,
 } from "../src/lib/import-source";
 import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
@@ -38,6 +43,9 @@ import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts"
 const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 /** The stand-in, as this machine reaches it — for its request counts only. */
 const STUB = process.env.PRINTABLES_STUB_URL ?? "http://localhost:4010";
+const THINGIVERSE_STUB = process.env.THINGIVERSE_STUB_URL ?? "http://localhost:4030";
+/** What docker-compose.test.yml gives the app: the secret to look for where it must not be. */
+const THINGIVERSE_TOKEN = "stand-in-for-an-app-token";
 const MODELS_ROOT = resolve(process.env.MODELS_ROOT ?? "./data/uploads");
 
 let passed = 0;
@@ -95,6 +103,10 @@ async function signIn(user: { id: string; email: string }): Promise<Browser> {
 type Hits = { graphql: number; files: number; elsewhere: number; lastUserAgent: string | null };
 const hits = async (): Promise<Hits> => (await fetch(`${STUB}/_hits`)).json() as Promise<Hits>;
 const resetHits = () => fetch(`${STUB}/_reset`, { method: "POST" });
+
+type ThingHits = { api: number; files: number; elsewhere: number; tokenLeaks: number; lastUserAgent: string | null };
+const thingHits = async () => (await fetch(`${THINGIVERSE_STUB}/_hits`)).json() as Promise<ThingHits>;
+const resetThingHits = () => fetch(`${THINGIVERSE_STUB}/_reset`, { method: "POST" });
 
 /** Every file under the storage root — what "nothing was left behind" is measured in. */
 async function storedFiles(dir = MODELS_ROOT): Promise<number> {
@@ -166,6 +178,41 @@ async function main() {
   check("a source that is switched off recognises nothing",
         identifySource("https://www.printables.com/model/3161", []) === null);
 
+  const goodThings = [
+    "https://www.thingiverse.com/thing:763622",
+    "https://thingiverse.com/thing:763622/files",
+    "http://www.thingiverse.com/thing:763622",
+    "  https://www.thingiverse.com/thing:763622?utm=x#comments  ",
+  ];
+  check("a Thingiverse page is recognised, with or without tab or tracking",
+        goodThings.every((u) => parseThingiverseUrl(u)?.modelId === "763622"),
+        goodThings.filter((u) => parseThingiverseUrl(u)?.modelId !== "763622").join(" | "));
+  const site = "www.thingiverse.com";
+  const hostileThings = [
+    "https://www.thingiverse.com.evil.example/thing:763622",
+    "https://evil.example/www.thingiverse.com/thing:763622",
+    `https://${site}@evil.example/thing:763622`,
+    "https://www.thingiverse.com:8443/thing:763622",
+    `https://user:pw@${site}/thing:763622`,
+    "https://api.thingiverse.com/things/763622",
+    "https://cdn.thingiverse.com/thing:763622",
+    "ftp://www.thingiverse.com/thing:763622",
+    "http://thingiverse-stub:4030/thing:763622",
+    "https://www.thingiverse.com/thing:",
+    "https://www.thingiverse.com/thing:abc",
+    "https://www.thingiverse.com/thing:0763622",
+    "https://www.thingiverse.com/thing:763622%2F..%2F..%2Fusers%2Fme",
+    "https://www.thingiverse.com/download:101",
+    "https://www.thingiverse.com/model/763622",
+    "https://www.printables.com/thing:763622",
+  ];
+  const slippedThings = hostileThings.filter((u) => identifySource(u, ["printables", "thingiverse"]) !== null);
+  check(`${hostileThings.length} that only look like one are refused`, slippedThings.length === 0, slippedThings.join(" | "));
+  check("a link belongs to its own site and no other",
+        identifySource(goodThings[0]!, ["printables", "thingiverse"])?.source === "thingiverse" &&
+        identifySource(good[0]!, ["printables", "thingiverse"])?.source === "printables" &&
+        identifySource(goodThings[0]!, ["printables"]) === null);
+
   section("what switches it on");
 
   // With the variable really absent, not merely passed as undefined — that
@@ -182,10 +229,24 @@ async function main() {
   check("a misspelt source is an error that names it, not a quiet 'off'",
         typo.includes("printable") && typo.includes("IMPORT_SOURCES"), typo || "no error was thrown");
 
+  const refusal = (raw: string, env: Record<string, string>) => {
+    try { enabledSources(raw, env); return ""; } catch (e) { return String((e as Error).message); }
+  };
+  check("a source that needs a token is switched on when it has one",
+        enabledSources("thingiverse,printables", { THINGIVERSE_TOKEN: "abc123" }).join() === "printables,thingiverse");
+  const untokened = [refusal("thingiverse", {}), refusal("thingiverse", { THINGIVERSE_TOKEN: " " })];
+  check("and without one is an error naming both variables, not a quiet 'off'",
+        untokened.every((m) => m.includes("IMPORT_SOURCES") && m.includes("THINGIVERSE_TOKEN")), untokened.join(" | "));
+  const mangled = [refusal("thingiverse", { THINGIVERSE_TOKEN: "abc 123" }), refusal("thingiverse", { THINGIVERSE_TOKEN: "abc123\n" })];
+  check("a token that could not be sent is an error that does not repeat it",
+        mangled.every((m) => m.includes("THINGIVERSE_TOKEN") && !m.includes("abc")), mangled.join(" | "));
+  check("a source that needs none does not ask for one", refusal("printables", {}) === "");
+
   section("what may become a link on a ticket");
 
   check("a stored model page is rendered",
-        trustedSourceLink("https://www.printables.com/model/3161-3d-benchy")?.label === "Printables");
+        trustedSourceLink("https://www.printables.com/model/3161-3d-benchy")?.label === "Printables" &&
+        trustedSourceLink("https://www.thingiverse.com/thing:763622")?.label === "Thingiverse");
   const untrusted = [
     "javascript:alert(1)",
     "https://evil.example/model/3161",
@@ -193,6 +254,10 @@ async function main() {
     "https://www.printables.com.evil.example/model/3161",
     "https://www.printables.com/login?next=//evil.example",
     "data:text/html,<script>alert(1)</script>",
+    "http://www.thingiverse.com/thing:763622",
+    "https://www.thingiverse.com/login?next=//evil.example",
+    "https://www.thingiverse.com/model/3161",
+    "https://www.printables.com/thing:763622",
     "",
   ];
   check("anything else in that column is not",
@@ -480,6 +545,8 @@ async function main() {
   check("when the site's API changes, the message says so in words",
         shapes.status === 502 && /API may have changed/.test(String(shapeBody.error)), JSON.stringify(shapeBody));
 
+  await verifyThingiverse(aylaB, rubenB, ayla.id);
+
   // ── an upload is untouched by all this ───────────────────────────────────
   section("an upload still has no source");
 
@@ -530,6 +597,166 @@ async function main() {
       (failures.length ? `:\n  - ${failures.join("\n  - ")}` : ""),
   );
   process.exitCode = failures.length ? 1 : 0;
+}
+
+/**
+ * Thingiverse, which is Printables again with a token to keep and a redirect
+ * to allow. What the two share — the wish, the session, the origin check — is
+ * not checked twice.
+ */
+async function verifyThingiverse(aylaB: Browser, rubenB: Browser, aylaId: string) {
+  section("Thingiverse, while it is off");
+
+  let stubUp = false;
+  try { stubUp = (await fetch(`${THINGIVERSE_STUB}/_hits`)).ok; } catch { /* reported below */ }
+  if (!stubUp) throw new Error(`The Thingiverse stand-in is not answering at ${THINGIVERSE_STUB}.`);
+
+  const thing = (id: number | string) => `https://www.thingiverse.com/thing:${id}`;
+  /** Everything the app said to a browser in here, searched for the token at the end. */
+  const said: string[] = [];
+  const post = async (path: string, body: unknown) => {
+    const r = await aylaB.post(path, body);
+    const text = await r.text();
+    said.push(text, JSON.stringify([...r.headers]));
+    return { status: r.status, body: JSON.parse(text) as any };
+  };
+  const look = async (b: Browser, path: string) => {
+    const text = await (await b.raw(`${APP}${path}`)).text();
+    said.push(text);
+    return rendered(text);
+  };
+
+  await resetThingHits();
+  const off = await post("/api/import/files", { url: thing(763622) });
+  check("its links are refused where only Printables is on", off.status === 422 && (await thingHits()).api === 0,
+        `status ${off.status}`);
+
+  const sources: string[] = ["printables", "thingiverse"];
+  await db.instanceSettings.update({ where: { id: "instance" }, data: { importSources: sources } });
+  const catalog = await (await aylaB.raw(`${APP}/api/catalog`)).json();
+  if (!catalog.importSources?.includes("thingiverse")) {
+    console.info("  skip  IMPORT_SOURCES is set on the app without thingiverse, so the rest cannot be tested");
+    return;
+  }
+
+  section("a Thingiverse link lists what could be printed");
+  check("the request form offers both sites", (await look(aylaB, "/upload")).includes("paste a Printables or Thingiverse link"));
+
+  await resetThingHits();
+  const listed = await post("/api/import/files", { url: `${thing(763622)}/files?utm=x` });
+  let seen = await thingHits();
+  check("the listing names the model, its creator and its licence",
+        listed.status === 200 && listed.body.source === "thingiverse" && listed.body.model?.name === "Box for a boat" &&
+        listed.body.model?.author === "StubMaker" && listed.body.model?.license === "Creative Commons - Attribution",
+        `status ${listed.status} ${JSON.stringify(listed.body).slice(0, 200)}`);
+  check("the model's link is built here", listed.body.model?.url === thing(763622), listed.body.model?.url);
+  check("only .stl and .3mf are offered, and the rest are counted",
+        listed.body.files?.map((f: { name: string }) => f.name).join() === "box.stl,plate.3mf,whole-harbour.stl" &&
+        listed.body.otherFiles === 1, JSON.stringify(listed.body.files));
+  check("a file over the cap is marked", listed.body.files?.find((f: { id: string }) => f.id === "104")?.tooLarge === true);
+  check("listing asks the API twice, fetches no file, and says who is asking",
+        seen.api === 2 && seen.files === 0 && /^PrettyPleasePrint \(\+https?:\/\//.test(seen.lastUserAgent ?? ""),
+        JSON.stringify(seen));
+
+  const bare = await post("/api/import/files", { url: thing(5011) });
+  check("a model with no creator or licence says so rather than failing",
+        bare.status === 200 && bare.body.model?.author === null && bare.body.model?.license === null, JSON.stringify(bare.body));
+  await resetThingHits();
+  const paged = await post("/api/import/files", { url: thing(5012) });
+  seen = await thingHits();
+  check("a file on the second page of the list is found",
+        paged.body.files?.map((f: { name: string }) => f.name).join() === "second.stl" && paged.body.otherFiles === 1,
+        JSON.stringify(paged.body));
+  check("without following the address the first page gave for it", seen.elsewhere === 0 && seen.api === 3, JSON.stringify(seen));
+
+  section("a file from Thingiverse becomes a story");
+  await resetThingHits();
+  const made = await post("/api/import", { ...WISH, url: thing(763622), fileId: "101" });
+  seen = await thingHits();
+  const story = await db.story.findFirst({ where: { uploaderId: aylaId }, orderBy: { id: "desc" } });
+  check("import accepted, and the bytes are the file host's",
+        made.status === 201 && story?.filename === "box.stl" && story?.fileSize === 684 && story?.dims === "40 × 20 × 10 mm",
+        `status ${made.status} ${JSON.stringify(made.body).slice(0, 200)}`);
+  check("the listing was read again, and the file fetched once",
+        seen.api === 3 && seen.files === 1 && seen.elsewhere === 0, JSON.stringify(seen));
+  check("the token did not follow the redirect", seen.tokenLeaks === 0, JSON.stringify(seen));
+  check("the ticket links back to the model's page",
+        story?.sourceUrl === thing(763622) && made.body.story?.source === thing(763622) &&
+        /<a[^>]+href="https:\/\/www\.thingiverse\.com\/thing:763622"[^>]+rel="noreferrer noopener"/
+          .test(await look(aylaB, `/story/${story?.id}`)), story?.sourceUrl ?? "null");
+  const created = await db.auditEvent.findFirst({ where: { action: "story.created" }, orderBy: { at: "desc" } });
+  check("the trail records the source", (created?.detail as Record<string, unknown> | null)?.source === "thingiverse",
+        JSON.stringify(created?.detail));
+
+  section("Thingiverse cannot choose where the app connects");
+  const storiesBefore = await db.story.count();
+  const filesBefore = await storedFiles();
+  // name, model, file, status, words in the answer, requests to the file host
+  const cases: [string, number, string, number, RegExp, number][] = [
+    ["a redirect to another host is refused before connecting", 5002, "301", 502, /address this app does not fetch from/, 0],
+    ["a redirect with credentials in it is too", 5009, "1001", 502, /address this app does not fetch from/, 0],
+    ["and one carrying the token in its address", 5006, "701", 502, /link this app will not use/, 0],
+    ["a second redirect is not followed", 5003, "401", 502, /did not deliver the file/, 1],
+    ["a redirect that does not say where", 5007, "801", 502, /not a URL/, 0],
+    ["a download that does not redirect", 5008, "901", 502, /API may have changed/, 0],
+    ["the API itself redirecting", 6009, "101", 502, /could not be reached/, 0],
+    ["a web page named .stl", 5001, "201", 422, /./, 1],
+    ["a file larger than it was listed, admitted in a header", 5004, "501", 502, /more than the file it listed/, 1],
+    ["a file larger than it was listed, sent without saying", 5005, "601", 502, /more than the file it listed/, 1],
+    ["a file over the cap", 763622, "104", 413, /limit/, 0],
+    ["a file that belongs to a different model", 763622, "201", 404, /not one of that model/, 0],
+    ["a file that is listed but not printable", 763622, "103", 404, /not one of that model/, 0],
+    ["a model that does not exist", 999999, "101", 404, /no model at that link/, 0],
+    ["the API answering 500", 6001, "101", 502, /answered 500/, 0],
+    ["the API turning the token down", 6002, "101", 502, /did not accept this instance's access token/, 0],
+    ["a model the API keeps back", 6003, "101", 502, /does not let this app have/, 0],
+    ["the API having had enough", 6004, "101", 502, /limiting/, 0],
+    ["the API asking for a browser", 6005, "101", 502, /browser check/, 0],
+    ["the file host asking for a browser", 5010, "1101", 502, /browser check/, 1],
+    ["the API answering with a web page", 6006, "101", 502, /could not read/, 0],
+    ["the API changing its shape", 6007, "101", 502, /API may have changed/, 0],
+    ["the API answering about a different model", 6008, "101", 502, /different model/, 0],
+  ];
+  for (const [name, model, fileId, want, words, fetched] of cases) {
+    await resetThingHits();
+    const r = await post("/api/import", { ...WISH, url: thing(model), fileId });
+    seen = await thingHits();
+    check(`${name} → ${want}`,
+          r.status === want && words.test(String(r.body.error)) && seen.files === fetched &&
+          seen.elsewhere === 0 && seen.tokenLeaks === 0,
+          `status ${r.status} ${JSON.stringify(r.body).slice(0, 160)} ${JSON.stringify(seen)}`);
+  }
+  await resetThingHits();
+  const slipped: string[] = [];
+  for (const url of [thing("0763622"), thing(763622).replace("thingiverse.com", "thingiverse.com.evil.example"), "https://api.thingiverse.com/things/763622"]) {
+    const r = await post("/api/import/files", { url });
+    if (r.status !== 422) slipped.push(`${url} → ${r.status}`);
+  }
+  check("a link that is not a model page goes nowhere", slipped.length === 0 && (await thingHits()).api === 0, slipped.join(" | "));
+  check("none of that opened a ticket or left a file",
+        (await db.story.count()) === storiesBefore && (await storedFiles()) === filesBefore);
+
+  section("the token stays on the server");
+  await look(rubenB, "/admin/settings");
+  await look(rubenB, "/admin/audit");
+  check(`none of ${said.length} answers to a browser had it`, !said.some((text) => text.includes(THINGIVERSE_TOKEN)));
+  const rows = JSON.stringify([await db.auditEvent.findMany(), await db.notification.findMany({ select: { text: true } })]);
+  check("nor did anything that was recorded", !rows.includes(THINGIVERSE_TOKEN));
+
+  // What the app wrote, both streams. Only readable where it runs in the stack.
+  let log: string | null = null;
+  try {
+    log = execFileSync("sh", ["-c", "docker logs ppp-app 2>&1"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  } catch { /* reported below */ }
+  if (log === null && !process.env.CI) {
+    console.info("  skip  the app is not running as the container ppp-app, so its log was not searched");
+  } else {
+    check("the log has the refusals above in it", log?.includes("[import] refused a download link") === true &&
+          log.includes("[import] thingiverse answered 401"), "not found in `docker logs ppp-app`");
+    check("and not the token", log !== null && !log.includes(THINGIVERSE_TOKEN));
+  }
+
+  await db.instanceSettings.update({ where: { id: "instance" }, data: { importSources: ["printables"] } });
 }
 
 /** Puts the settings row back as the run found it; set once the run has changed it. */

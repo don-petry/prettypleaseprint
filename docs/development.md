@@ -36,7 +36,7 @@ npm run verify:models         # upload validator vs. hostile fixtures (no server
 npm run verify:auth           # registration, sign-in and password reset, end to end
 npm run verify:sso            # single sign-on (OIDC), against a stand-in provider
 npm run verify:upload         # upload -> board -> story, end to end
-npm run verify:import         # a model from a link, against a stand-in for Printables
+npm run verify:import         # a model from a link, against stand-ins for the sites
 npm run verify:queue          # the admin queue, status flow and conversation
 npm run verify:frr            # the feature-request track (file, triage, the flow)
 npm run verify:benefits       # the owner-managed benefits (tip) catalogue
@@ -196,7 +196,7 @@ outside the checkout, and the health wait is 120 seconds rather than 90.
   is killed outright, the list waits in the git directory and `--restore`
   finishes the job; until then the next run refuses.
 - **It refuses to start if something else is in the way**: port 3000, 5432,
-  1025, 8025, 4010 or 4020 held by anything but the stack it sets aside, or a stack
+  1025, 8025, 4010, 4020 or 4030 held by anything but the stack it sets aside, or a stack
   an earlier run of the test left behind (`--restore` removes that).
   `--preflight` runs only these checks, and touches nothing.
 - **It raises its own compose project, `ppp-fulltest`**, never `ppp`, so the

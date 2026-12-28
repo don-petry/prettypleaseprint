@@ -109,15 +109,15 @@ COMPOSE_FILES_NEEDED="docker-compose.prod.yml docker-compose.build.yml docker-co
 
 # The names docker-compose.prod.yml pins with container_name. They are why
 # only one stack can exist on a machine, whatever its project is called.
-# and docker-compose.test.yml adds the two stand-ins.
-STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-oidc-stub"
+# and docker-compose.test.yml adds the three stand-ins.
+STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-thingiverse-stub ppp-oidc-stub"
 
 # What docker-compose.test.yml publishes on the host. APP_PORT,
-# MAILPIT_UI_PORT, PRINTABLES_STUB_PORT and OIDC_STUB_PORT could move four of
-# them, but this script unsets them all, so the six are fixed.
+# MAILPIT_UI_PORT, PRINTABLES_STUB_PORT, THINGIVERSE_STUB_PORT and OIDC_STUB_PORT
+# could move five of them, but this script unsets them all, so the seven are fixed.
 # PPP_FULLTEST_PORTS exists for this script's own tests, which have to run on
 # machines where 3000 is taken.
-PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020}"
+PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030}"
 
 # In CI's order (the `verify` job of .github/workflows/ci.yml). A test pins
 # this list to that file, because the hand-rolled predecessor of this script
@@ -388,6 +388,7 @@ unset DB_PASSWORD APP_URL APP_PORT BETTER_AUTH_SECRET BETTER_AUTH_URL \
   ADMIN_EMAIL ADMIN_NAME MAIL_FROM SMTP_URL DATABASE_URL MODELS_ROOT PPP_TAG \
   PPP_REGISTRY PPP_ENV_FILE MAILPIT_UI_PORT TRUST_PROXY_HEADERS MAILPIT_URL MAILPIT_SMTP_URL \
   PRINTABLES_STUB_PORT PRINTABLES_STUB_URL IMPORT_SOURCES IMPORT_PRINTABLES_BASE \
+  THINGIVERSE_STUB_PORT THINGIVERSE_STUB_URL THINGIVERSE_TOKEN IMPORT_THINGIVERSE_BASE \
   OIDC_STUB_PORT OIDC_STUB_URL AUTH_METHODS OIDC_ISSUER OIDC_CLIENT_ID \
   OIDC_CLIENT_SECRET OIDC_NAME OIDC_SIGNUP OIDC_PROMPT OIDC_ALLOW_INSECURE_ISSUER \
   RESEND_API_KEY PASSKEY_RP_ID PASSKEY_RP_NAME COMPOSE_PROFILES COMPOSE_FILE \

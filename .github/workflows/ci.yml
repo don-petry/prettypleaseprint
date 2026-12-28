@@ -160,7 +160,7 @@ jobs:
       - name: Upload, board and story
         run: npm run verify:upload
       # The other way a model arrives. The test overlay switches importing on
-      # and points it at a stand-in for Printables, so this run calls nobody —
+      # and points it at stand-ins for the sites, so this run calls nobody —
       # and so the far end can be made to redirect, lie about a size, or hand
       # back a link to another host, which is most of what there is to check.
       - name: Import from a link
