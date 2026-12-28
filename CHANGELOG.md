@@ -46,6 +46,13 @@ Notable changes. Every entry names a released version; deployments pin
   API has it at `/api/library`, and `npm run migrate:storage` checks the
   library's files too. One migration, which only adds a table; nothing to set.
 
+- **A picture of every model in the library.** Each card shows one as the page
+  loads, and it opens the 3D view. The server draws it when a model is added.
+  Models already in the library get theirs the first time somebody looks, so the
+  first visit after upgrading fills in card by card. They are kept beside the
+  models, at about 30 KB each. A model that cannot be drawn keeps its button.
+  The JSON API has them at `/api/library/{id}/picture`. No migration and nothing
+  to set.
 - **A rough time and cost for resin prints.** The owner marks a material as
   resin on the Materials page and gives the figures under **Settings**, or
   `RESIN_TIMING` and `RESIN_COST` pin them. A ticket in that material then

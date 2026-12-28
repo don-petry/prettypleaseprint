@@ -181,6 +181,13 @@ async function main() {
   check("adding is in the trail",
         (await db.auditEvent.count({ where: { action: "library.added", subject: `library:${clip}` } })) === 1);
 
+  const drawn = await ruben.raw(`${APP}/api/library/${clip}/picture`);
+  const png = Buffer.from(await drawn.arrayBuffer());
+  check("a picture of it was made at once, and is kept beside it",
+        (await onDisk(`${clipRow.storageKey}.png`)) && drawn.status === 200 &&
+        drawn.headers.get("content-type") === "image/png" && png.subarray(1, 4).toString() === "PNG", `status ${drawn.status}`);
+  check("and is small", png.length < 100_000, `${png.length} bytes`);
+
   const other = await addFile(sena, { title: "Desk hook, 100% infill" }, stlBox(30, 30, 8));
   check("any admin can add, and only a title is required", other.status === 201, `status ${other.status}`);
   const hook: number = other.body?.model?.id;
@@ -268,7 +275,43 @@ async function main() {
   check("nobody signed out can see any of it",
         (await anon.json("GET", "/api/library")).status === 401 &&
         (await anon.raw(`${APP}/api/library/${clip}/model`)).status === 401 &&
+        (await anon.raw(`${APP}/api/library/${clip}/picture`)).status === 401 &&
         [302, 303, 307].includes((await anon.page("/library")).status));
+
+  const etag = drawn.headers.get("etag") ?? "";
+  const again = () => jonasB.raw(`${APP}/api/library/${clip}/picture`, { headers: { "if-none-match": etag } });
+  check("a member can see the picture, and a browser that has it is not sent it twice", (await again()).status === 304);
+
+  // ------------------------------------------------------------------
+  section("models from before there were pictures, and ones that cannot be drawn");
+  // Entries that name a ticket's file, which has none: nothing is taken out of
+  // the store, which belongs to the container's user.
+  const old = (title: string, storageKey: string) => db.libraryModel.create({
+    data: { title, filename: "old.stl", fileSize: 684, mimeType: "model/stl", storageKey },
+  });
+  check("a ticket's model has no picture", !(await onDisk(`${ticket.storageKey}.png`)));
+  const before = await old("Older than its picture", ticket.storageKey);
+  const both = await Promise.all([jonasB, sena].map((b) => b.raw(`${APP}/api/library/${before.id}/picture`)));
+  check("one that has none gets it the first time it is asked for, by however many at once",
+        both.every((r) => r.status === 200) && (await onDisk(`${ticket.storageKey}.png`)), both.map((r) => r.status).join(" "));
+  const lost = await old("Its file is gone", "library/2020-01/not-there.stl");
+  check("one whose file is gone is a 502, as its model is",
+        (await jonasB.raw(`${APP}/api/library/${lost.id}/picture`)).status === 502);
+  await db.libraryModel.deleteMany({ where: { id: { in: [before.id, lost.id] } } });
+
+  // Triangles that are all lines: measured like any model, and nothing to see.
+  const wire = stlBox(20, 10, 5);
+  for (let at = 84; at < wire.length; at += 50) wire.copyWithin(at + 36, at + 24, at + 36);
+  const flat = await addFile(ruben, { title: "Cannot be drawn" }, wire);
+  check("a model that cannot be drawn is added all the same", flat.status === 201, `status ${flat.status}`);
+  const wireId: number = flat.body?.model?.id;
+  check("and has no picture", (await jonasB.raw(`${APP}/api/library/${wireId}/picture`)).status === 404);
+
+  const probe = spawnSync(process.execPath, ["--import", "tsx", "--import", "./scripts/_server-only.mjs", "scripts/picture-probe.ts"], {
+    encoding: "utf8", timeout: 120_000,
+  });
+  console.info(probe.stdout.trimEnd());
+  check("the queue for pictures holds", probe.status === 0, probe.stderr.slice(-600));
 
   // ------------------------------------------------------------------
   section("a member cannot run it");
@@ -343,6 +386,7 @@ async function main() {
   check("the library's file is still there, and still served",
         (await onDisk(clipRow.storageKey)) && (await jonasB.raw(`${APP}/api/library/${clip}/model`)).status === 200);
   await aylaB.json("DELETE", `/api/stories/${ticket.id}`);
+  check("a model that is deleted takes its picture with it", !(await onDisk(`${ticket.storageKey}.png`)));
   check("so is the copy taken from a ticket that was withdrawn since",
         !(await onDisk(ticket.storageKey)) && (await onDisk(standRow.storageKey)));
 
@@ -379,6 +423,8 @@ async function main() {
         (await jonasB.json("GET", "/api/library?retired=true")).body.models.length === 0 &&
         (await jonasB.page(`/library/${clip}`)).status === 404 &&
         (await jonasB.raw(`${APP}/api/library/${clip}/model`)).status === 404);
+  check("nor its picture, even with a copy to ask about", (await again()).status === 404);
+  check("which an admin still sees", (await ruben.raw(`${APP}/api/library/${clip}/picture`)).status === 200);
   const tickets = await db.story.count();
   for (const [who, browser] of [["a member", jonasB], ["an admin", ruben]] as const) {
     const late = await browser.json("POST", `/api/library/${clip}/request`, WISH);
@@ -412,7 +458,7 @@ async function main() {
     };
     const whole = verify();
     check("with every file there, it passes and says how many are the library's",
-          whole.status === 0 && /library\s+3\b/.test(whole.out), whole.out.slice(-600));
+          whole.status === 0 && /library\s+4\b/.test(whole.out), whole.out.slice(-600));
     await rm(join(root, clipRow.storageKey));
     const short = verify();
     check("with one of the library's missing, it fails and names it",
@@ -422,7 +468,7 @@ async function main() {
   }
 
   // ------------------------------------------------------------------
-  section("the grid downloads no model until asked (real browser)");
+  section("the grid shows every picture, and downloads no model until asked (real browser)");
   if (!CHROME) throw new Error("No Chrome or Chromium found. Set CHROME_PATH.");
   const chrome = await puppeteer.launch({
     executablePath: CHROME, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"],
@@ -435,22 +481,38 @@ async function main() {
       const path = new URL(r.url()).pathname;
       if (/^\/api\/library\/\d+\/model$/.test(path)) fetched.push(path);
     });
+    const complaints: string[] = [];
+    page.on("console", (m) => { if (/Content.Security.Policy/i.test(m.text())) complaints.push(m.text()); });
+    // A phone, where the cards are in one column and most start off the screen.
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await page.goto(`${APP}/library`, { waitUntil: "networkidle2" });
+    await page.$$eval("[data-library-entry]", (cards) => cards.forEach((c) => c.scrollIntoView()));
+    await page.waitForNetworkIdle();
+    const pictures = await page.$$eval("[data-library-entry] img", (all) =>
+      all.map((img) => ({ alt: (img as HTMLImageElement).alt, width: (img as HTMLImageElement).naturalWidth })));
+    check("every card that can have one shows its picture, with no click",
+          pictures.length === 3 && pictures.every((p) => p.width === 640), JSON.stringify(pictures));
+    check("and says what it is of", pictures.some((p) => p.alt === "Picture of Cable clip, wide"), JSON.stringify(pictures));
+    check("the one that cannot be drawn has its button and no broken image",
+          await page.$eval(`[data-library-entry="${wireId}"]`, (c) => !c.querySelector("img") && Boolean(c.querySelector("button"))));
+    check("the page's own policy allows all of it", complaints.length === 0, complaints.join("\n"));
     const buttons = () => page.$$eval("[data-library-entry]", (cards) =>
       cards.filter((c) => [...c.querySelectorAll("button")].some((b) => b.textContent === "Show it in 3D")).length);
-    check("every card offers its preview", (await buttons()) === 3, `${await buttons()} buttons`);
+    check("every card offers its preview", (await buttons()) === 4, `${await buttons()} buttons`);
     check("and none has been fetched", fetched.length === 0, fetched.join(" "));
 
     const open = async (id: number) => {
+      // Clear of the header, which stays at the top of a phone's screen.
+      await page.$eval(`[data-library-entry="${id}"]`, (c) => c.scrollIntoView({ block: "end" }));
       await page.click(`[data-library-entry="${id}"] button`);
       await page.waitForNetworkIdle();
     };
     await open(clip);
     check("asking for one fetches that one",
-          fetched.join() === `/api/library/${clip}/model` && (await buttons()) === 2, fetched.join(" "));
+          fetched.join() === `/api/library/${clip}/model` && (await buttons()) === 3, fetched.join(" "));
     await open(hook);
     check("asking for another closes the first",
-          fetched.length === 2 && (await buttons()) === 2 &&
+          fetched.length === 2 && (await buttons()) === 3 &&
           Boolean(await page.$(`[data-library-entry="${clip}"] button`)), fetched.join(" "));
   } finally {
     await chrome.close();

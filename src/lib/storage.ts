@@ -58,6 +58,9 @@ export function storageKeyFor(extension: string, area: "models" | "library" = "m
   return `${area}/${yyyymm}/${randomUUID()}.${ext}`;
 }
 
+/** Where a model's picture is kept: beside it, so whoever sees one sees both. */
+export const pictureKeyFor = (storageKey: string) => `${storageKey}.png`;
+
 /**
  * A key resolved under ROOT, or a refusal.
  *
@@ -67,7 +70,7 @@ export function storageKeyFor(extension: string, area: "models" | "library" = "m
  * because the question is what a path parser will do with the string, which is
  * the same reasoning `src/lib/safe-redirect.ts` sets out at length.
  */
-function pathFor(key: string): string {
+export function pathFor(key: string): string {
   const full = resolve(ROOT, key);
   if (full !== ROOT && !full.startsWith(ROOT + sep)) {
     throw new Error(`storage key escapes the root: ${JSON.stringify(key)}`);
@@ -150,8 +153,12 @@ export async function readModel(key: string): Promise<Uint8Array | null> {
   }
 }
 
-/** Idempotent, like `DeleteObject` was: gone already is not an error. */
+/**
+ * Delete a model, and its picture if it has one. Idempotent, like
+ * `DeleteObject` was: gone already is not an error.
+ */
 export async function deleteModel(key: string): Promise<void> {
+  await rm(pathFor(pictureKeyFor(key)), { force: true });
   await rm(pathFor(key), { force: true });
 }
 

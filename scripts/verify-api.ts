@@ -219,6 +219,7 @@ async function main() {
     "/api/catalog", "/api/upload", "/api/models/{id}",
     "/api/import", "/api/import/files",
     "/api/library", "/api/library/{id}", "/api/library/{id}/request", "/api/library/{id}/model",
+    "/api/library/{id}/picture",
     // Only where REQUEST_TOKEN is set, as docker-compose.test.yml does.
     "/api/helper/people", "/api/helper/options", "/api/helper/library", "/api/helper/library/{id}",
     "/api/helper/requests", "/api/helper/requests/{id}",

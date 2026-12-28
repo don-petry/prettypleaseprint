@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { record } from "@/lib/audit";
 import { WishSchema } from "@/lib/catalog";
 import { db } from "@/lib/db";
+import { drawAdded } from "@/lib/library-picture";
 import { checkWish, openRequest } from "@/lib/intake";
 import { REJECTION_COPY, extensionOf, inspectModel } from "@/lib/models";
 import { storyRef, type Actor, type RequestToken } from "@/lib/scope";
@@ -166,7 +167,7 @@ export async function getLibraryEntry(actor: Who, id: number): Promise<LibraryRo
   return entry;
 }
 
-/** What the download route needs, and the only read that hands out the key. */
+/** What the two file routes need, and the only read that hands out the key. */
 export async function libraryFile(actor: Who, id: number) {
   const entry = await db.libraryModel.findFirst({
     where: { AND: [{ id }, libraryScope(actor)] },
@@ -269,6 +270,8 @@ async function addEntry(
     subject: `library:${entry.id}`,
     detail: { title: entry.title, bytes: bytes.length, dims: inspection.dims, ...from },
   });
+  // Last, and unable to fail: the entry is there whether or not it can be drawn.
+  await drawAdded(storageKey, inspection.faces);
   return entry;
 }
 

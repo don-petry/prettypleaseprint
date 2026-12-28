@@ -6,10 +6,12 @@
  *
  * No server and no database — this exercises `src/lib/models.ts` directly, and
  * the rule in `src/lib/build-volume.ts` that holds a measured size to the
- * printer's, and the resin estimates in `src/lib/resin.ts`, so it runs in under a second and can sit in a pre-commit hook.
+ * printer's, the resin estimates in `src/lib/resin.ts` and the pictures from
+ * `src/lib/picture.ts`, so it runs in seconds and can sit in a pre-commit hook.
  */
-import { zipSync, zlibSync } from "fflate";
+import { unzlibSync, zipSync, zlibSync } from "fflate";
 import {
+  facesOf,
   inspectModel,
   formatBytes,
   safeFilename,
@@ -18,6 +20,7 @@ import {
 } from "../src/lib/models";
 import { checkFit, parseBuildVolume, sizeColumns, storedSize, toBuildVolume } from "../src/lib/build-volume";
 import { MAX_SHELLS, MAX_VOLUME_TRIANGLES } from "../src/lib/mesh-volume";
+import { drawPicture, PICTURE_HEIGHT, PICTURE_WIDTH } from "../src/lib/picture";
 import {
   COST_FIELDS, TIMING_FIELDS, estimateCost, estimateTime, parseResinCost, parseResinTiming, resinEstimate, resinText,
   writeResinCost, writeResinTiming,
@@ -569,6 +572,104 @@ check("an empty form is not set, and one half filled in is refused",
       resinText(TIMING_FIELDS, ["", " ", "", "", ""]) === null &&
       parseResinTiming(resinText(TIMING_FIELDS, ["0.05", "9", "", "40", "30"])!) === null &&
       parseResinCost(resinText(COST_FIELDS, ["35", "EUR"])!) === null);
+
+section("a picture of it");
+
+const draw = async (name: string, bytes: Uint8Array, limitMs?: number) => {
+  const faces = facesOf(name, bytes);
+  return faces && drawPicture(faces, limitMs);
+};
+/** Which pixels of one of our pictures have something on them, and its box. */
+function look(png: Uint8Array | null) {
+  if (!png) return null;
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const chunk = (name: string) => {
+    for (let at = 8; at < png.length; at += 12 + view.getUint32(at)) {
+      if (String.fromCharCode(...png.subarray(at + 4, at + 8)) === name) return png.subarray(at + 8, at + 8 + view.getUint32(at));
+    }
+    throw new Error(`no ${name} in the picture`);
+  };
+  const header = chunk("IHDR");
+  const size = new DataView(header.buffer, header.byteOffset);
+  const width = size.getUint32(0), height = size.getUint32(4);
+  const rows = unzlibSync(chunk("IDAT"));
+  const drawn = (x: number, y: number) => rows[y * (width + 1) + 1 + x] !== 0;
+  let left = width, right = -1, top = height, bottom = -1;
+  const across = Array.from({ length: height }, (_, y) => {
+    let n = 0;
+    for (let x = 0; x < width; x++) {
+      if (!drawn(x, y)) continue;
+      n++;
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    return n;
+  });
+  return { width, height, drawn, across, left, right, top, bottom, w: right - left + 1, h: bottom - top + 1 };
+}
+const box = (x: number, y: number, z: number, at = [0, 0, 0]) => shift(boxTriangles(x, y, z), at[0]!, at[1], at[2]);
+const picture = async (tris: Tri[]) => look(await draw("p.stl", stlOf(tris)));
+
+const plain = await draw("p.stl", stlOf(cube(20)));
+check("a cube is a PNG of the stated size", plain !== null && plain[1] === 0x50 &&
+      look(plain)!.width === PICTURE_WIDTH && look(plain)!.height === PICTURE_HEIGHT);
+const cubeSeen = look(plain)!;
+check("it fills the frame, in the middle of it, and touches no edge",
+      cubeSeen.top > 0 && cubeSeen.left > 0 && cubeSeen.h > PICTURE_HEIGHT * 0.8 &&
+      Math.abs(cubeSeen.top - (PICTURE_HEIGHT - 1 - cubeSeen.bottom)) <= 2 &&
+      Math.abs(cubeSeen.left - (PICTURE_WIDTH - 1 - cubeSeen.right)) <= 2,
+      JSON.stringify([cubeSeen.top, cubeSeen.bottom, cubeSeen.left, cubeSeen.right]));
+
+const post = (await picture(box(10, 10, 60)))!;
+check("what is tall in Z stands up", post.h > post.w * 2, `${post.w} x ${post.h}`);
+const beam = (await picture(box(60, 10, 10)))!;
+check("what is long in X lies across", beam.w > beam.h * 1.5, `${beam.w} x ${beam.h}`);
+const topHeavy = (await picture([...box(10, 10, 40, [15, 15, 0]), ...box(40, 40, 10, [0, 0, 40])]))!;
+check("Z is up, not down", topHeavy.across[topHeavy.top + Math.round(topHeavy.h * 0.3)]! >
+      topHeavy.across[topHeavy.bottom - Math.round(topHeavy.h * 0.1)]! * 2);
+// A post at one end of a long base, front left: a mirrored picture has it right.
+const lopsided = (await picture([...box(60, 20, 5), ...box(8, 8, 40)]))!;
+const peak = Array.from({ length: lopsided.width }, (_, x) => x).filter((x) => lopsided.drawn(x, lopsided.top + 20));
+check("it is not mirrored", Math.max(...peak) < lopsided.width / 2, `${peak[0]}..${peak.at(-1)}`);
+const wall = box(60, 4, 60);
+check("what is behind something is hidden by it, in whichever order they come",
+      Buffer.compare(Buffer.from((await draw("p.stl", stlOf([...wall, ...box(10, 10, 10, [25, 5, 5])])))!),
+                     Buffer.from((await draw("p.stl", stlOf([...box(10, 10, 10, [25, 5, 5]), ...wall])))!)) === 0);
+
+const same = async (name: string, bytes: Uint8Array) => {
+  const drawn = await draw(name, bytes);
+  return drawn !== null && Buffer.compare(Buffer.from(drawn), Buffer.from(plain!)) === 0;
+};
+check("an ASCII STL gives the same picture", await same("p.stl", asciiOf(cube(20))));
+check("so does a 3MF", await same("p.3mf", threeMfOf(cube1, one)));
+check("in inches", await same("p.3mf", threeMfOf(cube1, one, "inch")));
+check("placed by a transform", await same("p.3mf", threeMfOf(cube1, '<item objectid="1" transform="2 0 0 0 2 0 0 0 2 7 8 9"/>')));
+check("with its mesh in another part of the file", await same("p.3mf", viaPart("/3D/Objects/part.model")));
+const lying = look(await draw("p.3mf", threeMfOf(meshXml({ id: 1, tris: box(10, 10, 60) }), '<item objectid="1" transform="0 0 1 0 1 0 -1 0 0 0 0 0"/>')))!;
+check("a 3MF laid down by its transform is drawn lying down", lying.w > lying.h * 1.5, `${lying.w} x ${lying.h}`);
+check("open or inside out, a model still has one",
+      (await picture(cube(20).slice(3))) !== null && await same("p.stl", stlOf(flip(cube(20)))));
+
+const gaps = cube(20).map((t) => [...t]);
+gaps[5]![4] = NaN;
+check("a corner that is not a number costs its triangle, not the picture", (await picture(gaps)) !== null);
+check("nothing with an area is no picture", (await picture([[0, 0, 0, 0, 0, 0, 20, 0, 0]])) === null);
+check("nor is a size too large to be a number",
+      (await draw("p.3mf", threeMfOf(cube1, '<item objectid="1" transform="1e308 0 0 0 1e308 0 0 0 1e308 0 0 0"/>'))) === null);
+check("what is not a model has no faces", facesOf("p.stl", new TextEncoder().encode("hello there")) === null);
+check("a 3MF of nothing but references to itself has none",
+      facesOf("p.3mf", threeMfOf('<object id="1"><components><component objectid="1"/></components></object>', one)) === null);
+
+// Every one of them covers the whole picture, so each is as slow as can be.
+const sheets = stlOf(Array.from({ length: 200_000 }, (_, i) => [0, i * 1e-4, 0, 200, i * 1e-4, 0, 0, i * 1e-4, 200]));
+let turns = 0;
+const ticking = setInterval(() => turns++, 5);
+const began = performance.now();
+const endless = await draw("p.stl", sheets, 400);
+clearInterval(ticking);
+const took = performance.now() - began;
+check("a model made to be slow is given up on", endless === null && took < 2000, `${Math.round(took)} ms`);
+check("and the server answers others meanwhile", turns >= 5, `${turns} turns`);
 
 section("presentation helpers");
 

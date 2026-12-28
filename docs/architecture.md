@@ -260,12 +260,39 @@ so.
 so it is inspected again, starts `Requested`, and a rule added to intake later
 applies to it the same day.
 
-**The grid previews one model at a time, and none until asked.** The viewer
+**The grid shows a picture of every model, and one in 3D at a time.** The viewer
 downloads the whole file and holds a WebGL context, and browsers drop contexts at
 about sixteen, so a page of two dozen live previews would cost hundreds of
-megabytes and then break. Each card has a button; opening one closes the last and
-stops its download. Thumbnails would be nicer to browse, but need a renderer on
-the server or trust in an image a browser sends.
+megabytes and then break. So each card has a still picture, some thirty
+kilobytes, loaded as it scrolls into view. The picture is the button for the 3D
+view; opening one closes the last and stops its download.
+
+The server draws the pictures itself, in `src/lib/picture.ts`: a software
+rasterizer with a depth buffer, and a PNG written with Node's own `zlib`. No GPU,
+no headless browser, no new package, and no image from a browser to trust. They
+are seen with Z up, from the front, a little to one side and above, close to
+where the 3D view opens.
+
+- **When.** On adding, from the triangles read to measure the model, once the
+  entry is saved: a drawing that fails costs the picture and nothing else. A
+  model that has none, because it is older than the pictures or the app stopped
+  halfway, is drawn the first time a page asks. Nothing needs running after an
+  upgrade.
+- **Where.** Beside the model, under its key with `.png` added. There is no
+  column for it. `deleteModel` removes both; somebody removing a file by hand
+  should take both too. Deleting only the `.png` has it drawn again.
+- **Who.** `/api/library/[id]/picture` makes the check the model's own route
+  makes. A browser may keep its copy but must ask before using it, so a retired
+  entry's picture goes when the entry does.
+- **What it may cost.** Triangles are read one at a time and never collected, so
+  a drawing holds about 10 MB whatever the model. A binary STL already on the
+  disk is read a megabyte at a time. The other formats have to be held whole, so
+  those wait for one of the upload slots. Drawings asked for by pages are made
+  one at a time, the rest wait, and each gives the thread back every few
+  milliseconds. One that takes over fifteen seconds is given up.
+- **When there is none.** The card has the plain button it had before, and the
+  model is not tried again until the app restarts. That is so for a 3MF or an
+  ASCII STL over two million triangles, and for a mesh with nothing to show.
 
 ## Importing from a link
 
@@ -717,6 +744,8 @@ src/lib/
   resin.ts               rough time and cost of a resin print — pure
   intake.ts              bytes into a ticket — shared by upload and import
   library.ts             the shared library: adding, retiring, requesting
+  library-picture.ts     when a library model's picture is drawn, and where it is kept
+  picture.ts             triangles into a PNG: the rasterizer — pure
   library-upload.ts      a multipart request into a library entry, for both routes that take one
   request-token.ts       REQUEST_TOKEN: read, refused when too short, compared
   helper.ts              what the request token may ask for
@@ -799,6 +828,7 @@ scripts/
   verify-benefits.ts     the owner-managed benefits catalogue
   verify-catalog.ts      the owner-managed material/colour catalogue
   verify-library.ts      the shared library, and which copy of a file outlives what
+  picture-probe.ts       verify:library's child process: the queue for pictures
   verify-helper.ts       the request token, and what it cannot do
   verify-api.ts          the JSON API, the document and the console
   verify-passkey.ts      WebAuthn in a real browser

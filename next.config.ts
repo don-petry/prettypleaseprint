@@ -29,7 +29,7 @@ const securityHeaders = [
   // Google Fonts serving no CORP header — stopped applying when the faces were
   // vendored into src/app/fonts, and nothing cross-origin is embedded any more:
   // the fonts are local, Swagger UI is copied out of node_modules at build, and
-  // there is no <img> in the app at all.
+  // the only <img> in the app is the library's pictures, from this origin.
   //
   // So require-corp is now reachable, and tightening to it is worth doing. It is
   // deliberately not done here: this line ships in a change about typefaces, and
