@@ -14,8 +14,8 @@ import { StoryProblem } from "@/lib/stories";
 import type { ImportSource } from "@/lib/import-source";
 
 /**
- * Opening a request from a model's bytes — the part an upload and an import
- * have in common, once.
+ * Opening a request from a model's bytes — the part an upload, an import and a
+ * request from the library have in common, once.
  *
  * It lived in the upload route while that was the only way a model arrived.
  * Importing from a link is a second door onto the same thing, and the reason
@@ -69,8 +69,15 @@ export async function checkWish(raw: Record<string, unknown>): Promise<CheckedWi
   return { wish, selection };
 }
 
-/** Where a model came from, when it did not come from the requester's disk. */
-export type Origin = { source: ImportSource; url: string };
+/**
+ * Where a model came from, when it did not come from the requester's disk: a
+ * site it was imported from, or an entry in this instance's library.
+ */
+export type Origin = { source: ImportSource; url: string } | { libraryId: number };
+
+/** The origin as the trail keeps it. */
+const originDetail = (origin?: Origin) =>
+  !origin ? {} : "libraryId" in origin ? origin : { source: origin.source, sourceUrl: origin.url };
 
 let storageReady: Promise<void> | null = null;
 
@@ -103,7 +110,7 @@ export async function openRequest(
       detail: {
         reason: inspection.reason,
         bytes: bytes.length,
-        ...(origin ? { source: origin.source, sourceUrl: origin.url } : {}),
+        ...originDetail(origin),
       },
     });
     throw problem(422, REJECTION_COPY[inspection.reason]);
@@ -149,7 +156,7 @@ export async function openRequest(
         dims: inspection.dims,
         ...sizeColumns(inspection.size),
         volumeMm3: inspection.volumeMm3,
-        sourceUrl: origin?.url ?? null,
+        sourceUrl: origin && "url" in origin ? origin.url : null,
         modelPageUrl: wish.modelPageUrl,
       },
     });
@@ -164,7 +171,10 @@ export async function openRequest(
     {
       actorId: actor.id,
       storyId: story.id,
-      message: { key: origin ? "storyImported" : "storyUploaded", values: { actor: actor.name, title } },
+      message: {
+        key: !origin ? "storyUploaded" : "libraryId" in origin ? "storyFromLibrary" : "storyImported",
+        values: { actor: actor.name, title },
+      },
     },
     { skipActor: false },
   );
@@ -182,7 +192,7 @@ export async function openRequest(
       dims: inspection.dims,
       material: wish.material,
       quantity: wish.quantity,
-      ...(origin ? { source: origin.source, sourceUrl: origin.url } : {}),
+      ...originDetail(origin),
     },
   });
 

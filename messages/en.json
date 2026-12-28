@@ -47,6 +47,7 @@
     "nav": {
       "rail": "The rail",
       "orderUp": "Order up",
+      "library": "Library",
       "myOrders": "My orders",
       "history": "History",
       "featureRequests": "Feature requests",
@@ -155,6 +156,7 @@
   "notification": {
     "storyUploaded": "{actor} uploaded “{title}”.",
     "storyImported": "{actor} imported “{title}”.",
+    "storyFromLibrary": "{actor} asked for “{title}” from the library.",
     "storyMoved": "{actor} moved “{title}” to {status, select, Requested {Requested} Accepted {Accepted} Printing {Printing} Done {Done} Delivery {Delivery} Declined {Declined} other {{status}}}.",
     "storyDeclined": "{actor} declined “{title}”.",
     "storyDeclinedReason": "{actor} declined “{title}”: {reason}",
@@ -494,7 +496,8 @@
     "declineConfirm": "Decline this one? It cannot be undone.",
     "declineReason": "Why you are declining it (optional)",
     "declinePlaceholder": "why not? (optional)",
-    "declineYes": "Yes, decline"
+    "declineYes": "Yes, decline",
+    "addToLibrary": "Add it to the library"
   },
   "conversation": {
     "title": "Talk it over",
@@ -575,6 +578,8 @@
       "droppedMidUpload": "The connection dropped mid-upload.",
       "sameFile": "Same file as {ref} — no re-upload",
       "sameFileHint": "{size} · change anything below, or send it as it was",
+      "fromLibrary": "From the library, nothing to upload",
+      "fromLibraryHint": "{filename} · {size}",
       "gone": "{count, plural, one {{what} is} other {{what} are}} not on offer any more, so that has been set to something that is. Check it before you send.",
       "materialIn": "{material} in {colour}",
       "quoted": "“{tip}”",
@@ -623,6 +628,77 @@
       "send": "Send it to {owner}",
       "cancel": "Cancel",
       "pickFile": "Pick a file to continue."
+    }
+  },
+  "library": {
+    "kicker": "Checked and ready",
+    "title": "The library",
+    "lead": "Models somebody has already found and checked. Pick one, choose a material and a colour, and {owner} gets the request like any other.",
+    "searchLabel": "Search by title",
+    "search": "Search",
+    "clear": "Clear the search",
+    "empty": "Nothing on the shelf yet.",
+    "noMatch": "Nothing in the library matches “{q}”.",
+    "older": "Older →",
+    "newest": "← Newest",
+    "by": "by {designer}",
+    "licence": "Licence: {licence}",
+    "source": "Source ↗",
+    "noDesigner": "designer not recorded",
+    "noLicence": "licence not recorded",
+    "dimsUnknown": "dimensions unknown",
+    "request": "Request this",
+    "back": "← Back to the library",
+    "download": "Download the file",
+    "facts": {
+      "size": "Size",
+      "designer": "Designer",
+      "licence": "Licence",
+      "source": "Source",
+      "notRecorded": "not recorded"
+    },
+    "requestPage": {
+      "kicker": "From the library",
+      "title": "One of these, please",
+      "lead": "The model is chosen already. Say what it should be made of and how many, and {owner} decides on it as on any other request."
+    },
+    "preview": {
+      "show": "Show it in 3D",
+      "tooLarge": "Too large to preview here ({size})"
+    },
+    "fields": {
+      "title": "Title",
+      "designer": "Designer (optional)",
+      "licence": "Licence (optional)",
+      "source": "Link to the model’s page (optional)"
+    },
+    "owner": {
+      "add": "Add a model",
+      "showRetired": "See what is retired",
+      "showCurrent": "Back to the shelf",
+      "retired": "Retired",
+      "edit": "Edit what it says",
+      "save": "Save",
+      "retire": "Retire it",
+      "retireHint": "Nobody can request it after that. Tickets already made from it keep their own file, and you can put it back.",
+      "restore": "Put it back",
+      "restoreHint": "This one is off the shelf. Only the people who run the printer can see it."
+    },
+    "newPage": {
+      "kicker": "Stock the shelf",
+      "title": "Add a model",
+      "lead": "Everyone here will be able to see it and request it.",
+      "leadTicket": "This copies the model on {ref} into the library. Everyone here will be able to see it and request it."
+    },
+    "add": {
+      "file": "The model, .stl or .3mf",
+      "ticketFile": "The file on {ref}, {size}",
+      "ticketHint": "Only the file goes across. The title and link below start from the ticket, so check that they say nothing about who asked. A .3mf also keeps whatever its own file records, such as an author’s name.",
+      "send": "Add it to the library",
+      "sending": "Adding it…",
+      "cancel": "Cancel",
+      "failed": "That did not go through. Try again.",
+      "dropped": "The connection dropped. Try again."
     }
   }
 }

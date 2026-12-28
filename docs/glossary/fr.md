@@ -17,6 +17,7 @@ waiter would say, where one exists.
 | The books | **La caisse** | The till; *les comptes* would collide with people's accounts. |
 | Feature requests | **Boîte à idées** | The suggestion box. A request filed there is *glissée dans la boîte*. |
 | Benefits | **Pourboires** | |
+| The library | **La bibliothèque** | Models anyone may request. *Sur l’étagère* for what is in it, *retiré* for what is not any more. |
 | Guest list | **Liste des invités** | |
 | Materials | **Matières** | |
 | Audit | **Journal** | |

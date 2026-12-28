@@ -474,8 +474,8 @@ What it reports, and what to do about it:
 | exit 1, with `MISSING` / `SIZE` / `CONTENT` rows | some models did not arrive. Nothing has been removed and the app is unaffected — fix the cause and run it again. |
 | exit 2 | you pointed `MODELS_ROOT` at MinIO's data directory. It refused rather than mixing plain files into the object store's layout. |
 
-It verifies against **the database**, not against MinIO: every `Story` row must
-have a file, of the size the row records, whose first bytes are still the model
+It verifies against **the database**, not against MinIO: every ticket and
+every library entry must have a file, of the size the row records, whose first bytes are still the model
 they claim to be. Asking MinIO whether it exported everything is asking the
 wrong witness.
 

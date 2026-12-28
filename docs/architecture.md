@@ -48,7 +48,8 @@ Three details worth knowing:
 - **It is scoped like the story.** Same `storyScope` fragment, so a client
   asking for someone else's model gets 404, not 403.
 - **three.js is imported dynamically**, inside the effect. It is fetched when
-  someone opens a ticket and never on the board or the queue.
+  someone opens a ticket, or asks for a preview in the library, and never on
+  the board or the queue.
 
 The trade: every viewer load moves the whole file through Next. At 250 MB and a
 handful of people that is fine. If this ever faces a wider audience, serve
@@ -204,6 +205,44 @@ Three decisions inside it are worth knowing:
   root — the same reasoning `safe-redirect.ts` sets out at length. Keys are
   generated UUIDs, so it should never fire; the cost of being wrong is writing
   outside the volume.
+
+## The library
+
+Models an admin has checked, that anyone signed in may request. The rules are in
+`src/lib/library.ts`, and most of them are about who owns a file.
+
+**Every file has one owner.** A ticket's file is under `models/`, an entry's
+under `library/`. Adding from a ticket copies the bytes, and so does requesting,
+the way *Print again* already did, so nothing needs a reference count and each
+side can let go without asking the other:
+
+| | the ticket's file | the entry's file |
+| --- | --- | --- |
+| a ticket is withdrawn | deleted | untouched |
+| an entry is retired, or put back | untouched | untouched |
+
+Retiring sets a date rather than deleting, so it can be undone, and there is no
+delete. The cost is disk: a copy per ticket, and a retired model stays until
+somebody removes the row and its file by hand.
+
+**Adding from a ticket takes the bytes and nothing else.** A title or a filename
+can name the person who asked, so the entry says only what the admin sent, its
+filename is made from its own title, and the row does not record which ticket it
+was. The audit trail does, for the admins. One thing cannot be stripped without
+rewriting the model: a `.3mf` can carry its author's name inside. The form says
+so.
+
+**A request from the library is an upload in every respect.** It goes through
+`checkWish` and `openRequest` with the bytes, not past them with a copied file,
+so it is inspected again, starts `Requested`, and a rule added to intake later
+applies to it the same day.
+
+**The grid previews one model at a time, and none until asked.** The viewer
+downloads the whole file and holds a WebGL context, and browsers drop contexts at
+about sixteen, so a page of two dozen live previews would cost hundreds of
+megabytes and then break. Each card has a button; opening one closes the last and
+stops its download. Thumbnails would be nicer to browse, but need a renderer on
+the server or trust in an image a browser sends.
 
 ## Importing from a link
 
@@ -624,6 +663,7 @@ src/lib/
   mesh-volume.ts         what a mesh encloses, or that it cannot be known — pure
   resin.ts               rough time and cost of a resin print — pure
   intake.ts              bytes into a ticket — shared by upload and import
+  library.ts             the shared library: adding, retiring, requesting
   import.ts              fetching a model from Printables, and what it refuses
   import-source.ts       what counts as a link, and which sources are on
   upload-slots.ts        how many models are held in memory at once
@@ -656,6 +696,7 @@ src/app/
   upload/                the request form: dropzone, wish, XHR progress
   story/[id]/            a ticket: viewer, facts, priority, conversation
   story/[id]/again/      the request form again, filled in from an old ticket
+  library/               the shared library: the grid, an entry, its request form, adding
   history/               finished prints, filterable, with "Print again"
   me/                    your own tickets and the profile card; your language; the owner's single sign-on panel
   about/                 what the app is, its licence and source, who made it
@@ -676,6 +717,7 @@ src/app/api/
   stories/[id]/…         advance, decline, flag, comments, priority, requeue
   catalog/               what can be asked for right now
   models/[id]/           the model's bytes, scoped like the ticket
+  library/               list and add; [id]/ reads, edits, requests and serves one
   notifications/         the Activity feed
   openapi.json/          the document
   health/                the only endpoint with no session
@@ -696,6 +738,7 @@ scripts/
   verify-frr.ts          the feature-request track, filed and triaged
   verify-benefits.ts     the owner-managed benefits catalogue
   verify-catalog.ts      the owner-managed material/colour catalogue
+  verify-library.ts      the shared library, and which copy of a file outlives what
   verify-api.ts          the JSON API, the document and the console
   verify-passkey.ts      WebAuthn in a real browser
   security-probe.ts      OWASP-mapped security probes
