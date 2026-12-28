@@ -252,6 +252,11 @@ function describeStory(story: StoryRow, resin: ResinSettings) {
       dims: story.dims,
       sizeMm: storedSize(story),
       volumeMm3: story.volumeMm3,
+      volumeRangeMm3:
+        story.volumeMinMm3 === null || story.volumeMaxMm3 === null
+          ? null
+          : { min: story.volumeMinMm3, max: story.volumeMaxMm3 },
+      volumeUnknown: story.volumeUnknown,
       url: `/api/models/${story.id}`,
     },
     estimate: resinEstimate(story, resin),

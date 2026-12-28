@@ -3,7 +3,9 @@ import { z } from "zod";
 
 import { auth } from "@/lib/auth";
 import { COLOR_MODES, STORY_PRIORITIES, TIPS, WishSchema } from "@/lib/catalog";
+import { VOLUME_UNKNOWN } from "@/lib/mesh-volume";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, formatBytes } from "@/lib/models";
+import { COST_UNKNOWN } from "@/lib/resin";
 import { FLOW } from "@/lib/scope";
 import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
@@ -70,6 +72,13 @@ const errorResponse = (description: string) => ({
   description,
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 });
+
+/** One end of a cost that is a range. */
+const COST_END = {
+  type: "object",
+  required: ["amount", "resinMl"],
+  properties: { amount: { type: "number" }, resinMl: { type: "number" } },
+} as const;
 
 /** The refusals every authenticated endpoint can answer with. */
 const COMMON_ERRORS = {
@@ -157,11 +166,32 @@ const STORY_SCHEMA = {
         volumeMm3: {
           type: ["number", "null"],
           description:
-            "What one copy encloses as a solid, in cubic millimetres. Null " +
-            "when the mesh does not settle it: it is open, wound " +
-            "inconsistently, made of parts that overlap, or over two million " +
-            "triangles. Null too for a ticket opened before it was measured.",
+            "What one copy encloses as a solid, in cubic millimetres, to " +
+            "within 2.6% where parts share some space. Null when it is a range " +
+            "(`volumeRangeMm3`), when it is not known (`volumeUnknown`), and, " +
+            "with both of those null too, when it was never measured.",
           examples: [8000],
+        },
+        volumeRangeMm3: {
+          type: ["object", "null"],
+          description:
+            "The least and the most it can be, where parts share enough space " +
+            "to matter: that space may be solid or hollow, and the file does " +
+            "not say which.",
+          required: ["min", "max"],
+          properties: { min: { type: "number" }, max: { type: "number" } },
+          examples: [null],
+        },
+        volumeUnknown: {
+          type: ["string", "null"],
+          enum: [...VOLUME_UNKNOWN, null],
+          description:
+            "Why neither is known. `open`: a hole, or triangles that do not " +
+            "agree which side is out. `overlap`: parts share so much space, or " +
+            "whole faces, that a range would say nothing. `too_large`: over " +
+            "two million triangles or two thousand parts. `unreadable`: " +
+            "something in the file that is not a plain closed mesh.",
+          examples: [null],
         },
         url: {
           type: "string",
@@ -178,8 +208,10 @@ const STORY_SCHEMA = {
         "A rough time and cost, for a material the owner has marked as resin " +
         "and a ticket not yet printed or declined. Worked out from the " +
         "owner's settings as they are now. Null, or null in either part, when " +
-        "a setting or a measurement is missing; never a zero in its place.",
-      required: ["time", "cost"],
+        "a setting or a measurement is missing; never a zero in its place. " +
+        "With a price set, exactly one of `cost`, `costRange` and " +
+        "`costUnknown` is not null.",
+      required: ["time", "cost", "costRange", "costUnknown"],
       properties: {
         time: {
           type: ["object", "null"],
@@ -205,11 +237,31 @@ const STORY_SCHEMA = {
             extraPercent: { type: "number", description: "The owner's allowance for supports and waste." },
           },
         },
+        costRange: {
+          type: ["object", "null"],
+          description: "The same, least and most, for a model whose volume is a range.",
+          required: ["currency", "extraPercent", "min", "max"],
+          properties: {
+            currency: { type: "string", examples: ["EUR"] },
+            extraPercent: { type: "number" },
+            min: COST_END,
+            max: COST_END,
+          },
+        },
+        costUnknown: {
+          type: ["string", "null"],
+          enum: [...COST_UNKNOWN, null],
+          description:
+            "Why there is no cost: the file's `volumeUnknown`, or " +
+            "`not_measured` for a ticket from before volumes were.",
+        },
       },
       examples: [
         {
           time: { minutes: 93, finishMinutes: 30, layers: 400 },
           cost: { amount: 0.336, currency: "EUR", resinMl: 9.6, extraPercent: 20 },
+          costRange: null,
+          costUnknown: null,
         },
       ],
     },

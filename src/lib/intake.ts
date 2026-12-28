@@ -162,7 +162,7 @@ export async function openRequest(
         storageKey: key,
         dims: inspection.dims,
         ...sizeColumns(inspection.size),
-        volumeMm3: inspection.volumeMm3,
+        ...inspection.volume,
         sourceUrl: origin && "url" in origin ? origin.url : null,
         modelPageUrl: wish.modelPageUrl,
       },

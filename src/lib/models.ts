@@ -24,9 +24,12 @@ import {
   MAX_VOLUME_TRIANGLES,
   enclosedVolume,
   findShells,
+  unknownVolume,
   type Placed,
   type Shells,
   type Soup,
+  type Volume,
+  type VolumeUnknown,
 } from "@/lib/mesh-volume";
 
 /** Re-exported so existing callers keep one import to reach for. */
@@ -61,11 +64,10 @@ export type Measured = {
   /** "78 × 40 × 22 mm" */
   dims: string;
   /**
-   * What the mesh encloses, in mm³, or `null` when that is not known: it is
-   * open, wound inconsistently, made of overlapping parts, or too large to
-   * check. Never a guess — see src/lib/mesh-volume.ts.
+   * What the mesh encloses: a figure, a range, or why neither is known. Never
+   * a guess — see src/lib/mesh-volume.ts.
    */
-  volumeMm3: number | null;
+  volume: Volume;
 };
 
 export type Inspection =
@@ -122,12 +124,12 @@ export function extensionOf(filename: string): string {
  * and costs memory: it runs only once the file has been accepted, and if it
  * fails the volume is unknown and the upload is unaffected.
  */
-type Mesh = { box: Box; triangles: number; volume: () => number | null };
+type Mesh = { box: Box; triangles: number; volume: () => Volume };
 
 /** One mesh, standing where its coordinates say, in millimetres. */
-function soupVolume(soup: Soup): number | null {
+function soupVolume(soup: Soup): Volume {
   const shells = findShells(soup);
-  return shells && enclosedVolume([{ soup, shells }]);
+  return typeof shells === "string" ? unknownVolume(shells) : enclosedVolume([{ soup, shells }]);
 }
 
 type Box = { min: [number, number, number]; max: [number, number, number] };
@@ -191,11 +193,13 @@ function measureAsciiStl(bytes: Uint8Array): Mesh {
   const triangles = Math.floor(vertices / 3);
 
   const volume = () => {
-    if (triangles > MAX_VOLUME_TRIANGLES) return null;
+    if (triangles > MAX_VOLUME_TRIANGLES) return unknownVolume("too_large");
     // Three vertices to every loop, and every one of them a number. A vertex
     // the pattern above passed over ("nan") would shift all that follow it
     // into the wrong triangles.
-    if (vertices !== countOf(text, /\bvertex\b/g) || vertices !== 3 * countOf(text, /\bendloop\b/g)) return null;
+    if (vertices !== countOf(text, /\bvertex\b/g) || vertices !== 3 * countOf(text, /\bendloop\b/g)) {
+      return unknownVolume("unreadable");
+    }
     const corners = new Float32Array(vertices * 3);
     let at = 0;
     let v: RegExpExecArray | null;
@@ -425,12 +429,13 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
   const box = emptyBox();
   let placed = 0;
 
-  // Every mesh the walk places, for the volume; `null` once it is known that
-  // there will not be one. Bounded: components can place one mesh many times.
-  let meshes: { obj: Obj3mf; matrix: Mat; scale: number }[] | null = [];
+  // Every mesh the walk places, for the volume; or, once it is known that there
+  // will not be one, why. Bounded: components can place one mesh many times.
+  let meshes: { obj: Obj3mf; matrix: Mat; scale: number }[] | VolumeUnknown = [];
   let meshTriangles = 0;
   const units = new Set([...parts.values()].map((part) => part.unitScale));
-  if (triangles > MAX_VOLUME_TRIANGLES || units.size > 1 || [...parts.values()].some((part) => !part.exact)) meshes = null;
+  if (triangles > MAX_VOLUME_TRIANGLES) meshes = "too_large";
+  else if (units.size > 1 || [...parts.values()].some((part) => !part.exact)) meshes = "unreadable";
 
   // Walk from each build item down through components, composing transforms and
   // expanding the box with every mesh vertex in its final placed position. A
@@ -440,7 +445,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
     const part = depth > 50 ? undefined : parts.get(partKey);
     const obj = part?.objects.get(objectId);
     if (!part || !obj) {
-      meshes = null; // something is meant to be here that was not measured
+      meshes = "unreadable"; // something is meant to be here that was not measured
       return;
     }
 
@@ -455,9 +460,10 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
       );
       placed++;
     }
-    if (meshes && obj.verts.length + obj.tris.length > 0) {
+    if (typeof meshes !== "string" && obj.verts.length + obj.tris.length > 0) {
       meshTriangles += obj.tris.length / 3;
-      if (obj.tris.length === 0 || meshTriangles > MAX_VOLUME_TRIANGLES || meshes.length >= MAX_SHELLS) meshes = null;
+      if (obj.tris.length === 0) meshes = "open";
+      else if (meshTriangles > MAX_VOLUME_TRIANGLES || meshes.length >= MAX_SHELLS) meshes = "too_large";
       else meshes.push({ obj, matrix: m, scale: s });
     }
     for (const c of obj.components) {
@@ -485,7 +491,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
   // union of every vertex so a printable file is still accepted, only with a
   // looser box. Acceptance must never regress on account of the maths above.
   if (placed === 0) {
-    meshes = null;
+    meshes = "unreadable";
     for (const part of parts.values()) {
       for (const obj of part.objects.values()) {
         for (let i = 0; i + 2 < obj.verts.length; i += 3) {
@@ -497,7 +503,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
   }
 
   const volume = () => {
-    if (!meshes) return null;
+    if (typeof meshes === "string") return unknownVolume(meshes);
     const checked = new Map<Obj3mf, { soup: Soup; shells: Shells }>();
     const all: Placed[] = [];
     for (const { obj, matrix, scale } of meshes) {
@@ -516,7 +522,7 @@ function measure3mf(bytes: Uint8Array): Mesh | null {
           },
         };
         const shells = findShells(soup);
-        if (!shells) return null;
+        if (typeof shells === "string") return unknownVolume(shells);
         checked.set(obj, (mesh = { soup, shells }));
       }
       all.push({ ...mesh, matrix, scale });
@@ -611,17 +617,18 @@ export function inspectModel(filename: string, bytes: Uint8Array): Inspection {
     z: round(measured.box.max[2]! - measured.box.min[2]!),
   };
 
-  let volumeMm3: number | null = null;
+  let volume: Volume;
   try {
-    volumeMm3 = measured.volume();
+    volume = measured.volume();
   } catch (error) {
     // Out of memory for the tables, most likely. The file is still good.
     console.error("[models] the volume could not be measured", error);
+    volume = unknownVolume("too_large");
   }
 
   return {
     ok: true,
-    volumeMm3,
+    volume,
     format,
     triangles: measured.triangles,
     size,

@@ -17,7 +17,7 @@ import {
   type Rejection,
 } from "../src/lib/models";
 import { checkFit, parseBuildVolume, sizeColumns, storedSize, toBuildVolume } from "../src/lib/build-volume";
-import { MAX_VOLUME_TRIANGLES } from "../src/lib/mesh-volume";
+import { MAX_SHELLS, MAX_VOLUME_TRIANGLES } from "../src/lib/mesh-volume";
 import {
   COST_FIELDS, TIMING_FIELDS, estimateCost, estimateTime, parseResinCost, parseResinTiming, resinEstimate, resinText,
   writeResinCost, writeResinTiming,
@@ -334,9 +334,24 @@ function asciiOf(tris: Tri[]): Uint8Array {
     `facet normal 0 0 0\nouter loop\n${[0, 3, 6].map((i) => `vertex ${t[i]} ${t[i + 1]} ${t[i + 2]}`).join("\n")}\nendloop\nendfacet\n`,
   ).join("") + "endsolid s\n");
 }
-/** `volumeMm3` of an accepted file: null for "not known", undefined for a refusal. */
-const volumeOf = (name: string, bytes: Uint8Array) => ok(inspectModel(name, bytes))?.volumeMm3;
+/** All that is said about an accepted file's volume: a figure, a range or a reason, and never two of them. */
+function measured(name: string, bytes: Uint8Array) {
+  const volume = ok(inspectModel(name, bytes))?.volume;
+  if (!volume) return undefined;
+  const { volumeMm3, volumeMinMm3: min, volumeMaxMm3: max, volumeUnknown } = volume;
+  const said = [volumeMm3 !== null, min !== null && max !== null, volumeUnknown !== null].filter(Boolean).length;
+  if (said !== 1 || (min === null) !== (max === null)) throw new Error(`not one answer: ${JSON.stringify(volume)}`);
+  return volume;
+}
+/** The figure of an accepted file: null when there is not one, undefined for a refusal. */
+const volumeOf = (name: string, bytes: Uint8Array) => measured(name, bytes)?.volumeMm3;
 const solid = (tris: Tri[]) => volumeOf("shape.stl", stlOf(tris));
+const reasonFor = (tris: Tri[]) => measured("shape.stl", stlOf(tris))?.volumeUnknown;
+/** Whether the answer is a range, and one with `truth` in it. */
+const between = (tris: Tri[], ...truths: number[]) => {
+  const { volumeMinMm3: min, volumeMaxMm3: max } = measured("shape.stl", stlOf(tris))!;
+  return min !== null && max !== null && min < max && truths.every((truth) => min <= truth && truth <= max);
+};
 const near = (a: number | null | undefined, b: number, within = 1e-5) => typeof a === "number" && Math.abs(a - b) <= b * within;
 
 const cube20 = solid(cube(20));
@@ -355,12 +370,13 @@ check("nor a flat sheet", solid(cube(20).slice(0, 2)) === null);
 check("one triangle wound the wrong way is not known, whichever it is",
       cube(20).every((_, i) => solid(cube(20).map((t, n) => (n === i ? flip([t])[0]! : t))) === null));
 check("nor half of them", solid(cube(20).map((t, n) => (n < 6 ? flip([t])[0]! : t))) === null);
-check("nor a cube given twice over", solid([...cube(20), ...cube(20)]) === null);
+check("nor a cube given twice over", reasonFor([...cube(20), ...cube(20)]) === "overlap");
 check("nor corners that nearly meet", solid(cube(20).map((t, n) => (n === 0 ? t.map((v) => v + 0.001) : t))) === null);
 const nan = cube(20).map((t) => [...t]);
 nan[5]![4] = NaN;
-check("nor a coordinate that is not a number", solid(nan) === null);
+check("nor a coordinate that is not a number", reasonFor(nan) === "unreadable");
 check("the same in ASCII, where it would shift the rest", volumeOf("a.stl", asciiOf(nan)) === null);
+check("and the reason is that it is open", reasonFor(cube(20).slice(1)) === "open" && reasonFor(cube(20).slice(0, 2)) === "open");
 check("an open model is still accepted, and still measured",
       ok(inspectModel("open.stl", stlOf(cube(20).slice(1))))?.dims === "20 × 20 × 20 mm");
 
@@ -368,15 +384,57 @@ const beside = [...cube(30), ...shift(cube(20), 40)];
 check("parts side by side add up", solid(beside) === 35000, `${solid(beside)}`);
 check("an inside-out part among them is added, not taken away", solid([...cube(30), ...shift(flip(cube(20)), 40)]) === 35000);
 check("one open part leaves the whole not known", solid([...cube(30), ...shift(cube(20), 40).slice(1)]) === null);
-check("parts that run into each other are not known", solid([...cube(30), ...shift(cube(20), 20)]) === null);
-check("nor a cavity, whichever way it is wound",
-      solid([...cube(30), ...shift(cube(10), 10, 10, 10)]) === null && solid([...cube(30), ...shift(flip(cube(10)), 10, 10, 10)]) === null);
 check("two cubes meeting at one corner are two parts", solid([...cube(30), ...shift(flip(cube(20)), 30, 30, 30)]) === 35000);
-check("meeting along an edge, they are not known", solid([...cube(20), ...shift(cube(20), 20, 20)]) === null);
+check("with a triangle missing from one of them, it is open",
+      reasonFor([...cube(20), ...shift(cube(20), 20, 20).slice(1)]) === "open");
+
+// An edge used four times, twice each way.
+check("two cubes meeting along an edge add up", solid([...cube(20), ...shift(cube(20), 20, 20)]) === 16000,
+      `${solid([...cube(20), ...shift(cube(20), 20, 20)])}`);
+check("in whatever order their triangles come",
+      solid(cube(20).flatMap((t, i) => [t, shift(cube(20), 20, 20)[i]!])) === 16000);
+check("and with one of them inside out, where joining them would leave nothing",
+      solid([...cube(20), ...shift(flip(cube(20)), 20, 20)]) === 16000);
+check("three uses are still a hole or a wall too many", reasonFor([...cube(20), cube(20)[0]!]) === "open");
+check("stacked face to face with the faces left in, which triangles go together is not said",
+      reasonFor([...cube(20), ...shift(cube(20), 0, 0, 20)]) === "overlap");
+
+// Parts whose boxes overlap. What is true depends on what the file meant, so
+// every meaning it could have has to be inside what is said.
+const speck = (inside: Tri[]) => [...cube(30), ...inside];
+check("a speck inside a part does not cost it its figure, whichever way it is wound",
+      near(solid(speck(shift(cube(1), 10, 10, 10))), 27000, 1e-3) && near(solid(speck(shift(flip(cube(1)), 10, 10, 10))), 27000, 1e-3));
+// 3375 of 27000.
+const cavity = shift(cube(15), 7, 7, 7);
+check("a cavity is a range from hollow to solid, whichever way it is wound",
+      between([...cube(30), ...cavity], 23700, 26950) && between([...cube(30), ...flip(cavity)], 23700, 26950));
+check("never the solid figure alone", solid([...cube(30), ...flip(cavity)]) === null);
+check("whichever comes first in the file", between([...cavity, ...cube(30)], 23700, 26950));
+// 27000 and 8000 sharing 2000: joined 33000, hollow where they meet 31000.
+const crossing = [...cube(30), ...shift(cube(20), 25)];
+check("two parts that cross are a range from one answer to the other",
+      between(crossing, 32900, 31100) && !between(crossing, 33100) && !between(crossing, 30900), JSON.stringify(measured("x.stl", stlOf(crossing))));
+const twin = shift(cube(20), 5000, 0, 0);
+check("crossing parts too small to look into on a wide plate still get the bounds of their boxes",
+      between([...crossing, ...shift(crossing, 9000, 9000)], 66000, 62000) && solid([...cube(20), ...twin]) === 16000);
+// A prism on an outline that turns twice before it closes, so that 20 × 10 of
+// it is inside twice. The outline's own area counts that part twice, 1300.
+const curl = [[0, 0], [40, 0], [40, 30], [10, 30], [10, 10], [30, 10], [30, 20], [0, 20]] as const;
+const curled = curl.flatMap(([x, y], i): Tri[] => {
+  const [u, v] = curl[(i + 1) % curl.length]!;
+  const sides = [[x, y, 0, u, v, 0, u, v, 10], [x, y, 0, u, v, 10, x, y, 10]];
+  return i === 0 || i === curl.length - 1 ? sides : [...sides, [0, 0, 0, u, v, 0, x, y, 0], [0, 0, 10, x, y, 10, u, v, 10]];
+});
+check("one shell that passes through itself is not counted twice there",
+      between(curled, 10950, 9050) && !between(curled, 11050), JSON.stringify(measured("x.stl", stlOf(curled))));
+check("a wall too thin to tell from none is too wide a range to be worth saying",
+      reasonFor([...cube(30), ...flip(shift(cube(29), 0.5, 0.5, 0.5))]) === "overlap");
 
 const tooMany = new Uint8Array(84 + (MAX_VOLUME_TRIANGLES + 1) * 50);
 new DataView(tooMany.buffer).setUint32(80, MAX_VOLUME_TRIANGLES + 1, true);
-check("a mesh past the stated size is accepted without one", volumeOf("huge.stl", tooMany) === null);
+check("a mesh past the stated size is accepted without one", measured("huge.stl", tooMany)?.volumeUnknown === "too_large");
+const crowd = Array.from({ length: MAX_SHELLS + 1 }, (_, i) => shift(pyramid, 40 * i)).flat();
+check("so is one of more parts than are compared", reasonFor(crowd) === "too_large");
 
 /** A 3MF of whole meshes, placed by whatever `build` says. */
 type Part = { id: number; tris: Tri[]; attrs?: string; extra?: string };
@@ -410,7 +468,7 @@ check("an open one is not known", volumeOf("c.3mf", threeMfOf(meshXml({ id: 1, t
 for (const [unit, mm] of [["micron", 0.001], ["centimeter", 10], ["inch", 25.4], ["meter", 1000]] as const) {
   check(`its unit is cubed (${unit})`, near(volumeOf("c.3mf", threeMfOf(cube1, one, unit)), 8000 * mm ** 3));
 }
-check("a unit the format does not have is not known", volumeOf("c.3mf", threeMfOf(cube1, one, "cubit")) === null);
+check("a unit the format does not have is not known", measured("c.3mf", threeMfOf(cube1, one, "cubit"))?.volumeUnknown === "unreadable");
 check("scaled to twice the size, it is eight times the volume", near(placedAs("2 0 0 0 2 0 0 0 2 5 5 0"), 64000));
 check("scaled along one axis, it follows", near(placedAs("1 0 0 0 1 0 0 0 0.5 0 0 0"), 4000));
 check("turned and moved, it is unchanged", near(placedAs("0.6 0.8 0 -0.8 0.6 0 0 0 1 100 50 0"), 8000));
@@ -419,7 +477,7 @@ check("flattened to nothing, it is not known", placedAs("1 0 0 0 1 0 0 0 0 0 0 0
 check("a transform that cannot be read is not known", placedAs("2 0 0 0 2 0 0 0 2") === null);
 check("one object placed twice counts twice",
       volumeOf("c.3mf", threeMfOf(cube1, `${one}<item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>`)) === 16000);
-check("placed twice in one spot, it is not known", volumeOf("c.3mf", threeMfOf(cube1, one + one)) === null);
+check("placed twice in one spot, it is not known", measured("c.3mf", threeMfOf(cube1, one + one))?.volumeUnknown === "overlap");
 check("several objects add up, an inside-out one among them",
       volumeOf("c.3mf", threeMfOf(cube1 + meshXml({ id: 2, tris: flip(cube(30)) }), `${one}<item objectid="2" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>`)) === 35000);
 check("turned parts are kept apart by where they end up",
@@ -461,17 +519,32 @@ const cost1 = estimateCost(8000, 1, price);
 check("8 mL at 35 a litre, with a fifth more, is 0.336", cost1?.amount === 0.336 && cost1.resinMl === 9.6 && cost1.currency === "EUR",
       JSON.stringify(cost1));
 check("three copies cost three times as much", estimateCost(8000, 3, price)?.amount === 1.008);
-check("no volume is no cost, not a cost of nothing", estimateCost(null, 1, price) === null && estimateCost(0, 1, price) === null);
+check("a volume of nothing is no cost, not a cost of nothing", estimateCost(0, 1, price) === null);
 check("a very small print does not cost zero either", (estimateCost(0.01, 1, price)?.amount ?? 0) > 0);
 
-const ticket = { resin: true, status: "Requested", quantity: 4, sizeZ: 20, volumeMm3: 8000 };
+const known = { volumeMm3: 8000, volumeMinMm3: null, volumeMaxMm3: null, volumeUnknown: null };
+const ticket = { resin: true, status: "Requested", quantity: 4, sizeZ: 20, ...known };
 const both = { timing, cost: price };
 const four = resinEstimate(ticket, both);
 check("four copies cost four times as much and take as long as one", four?.time?.minutes === 93 && four.cost?.amount === 1.344,
       JSON.stringify(four));
 check("a material not marked as resin has no estimate", resinEstimate({ ...ticket, resin: false }, both) === null);
-check("an open model has a time and no cost",
-      JSON.stringify(resinEstimate({ ...ticket, volumeMm3: null }, both)) === JSON.stringify({ time: tall, cost: null }));
+check("with nothing more to say about a cost that is known", four?.costRange === null && four.costUnknown === null);
+const ranged = resinEstimate({ ...ticket, volumeMm3: null, volumeMinMm3: 8000, volumeMaxMm3: 10000 }, both);
+check("a volume that is a range is a cost that is one, and not a figure",
+      ranged?.cost === null && ranged.costUnknown === null &&
+      ranged.costRange?.min.amount === 1.344 && ranged.costRange.max.amount === 1.68 && ranged.costRange.max.resinMl === 48,
+      JSON.stringify(ranged));
+const openModel = { ...ticket, volumeMm3: null, volumeUnknown: "open" };
+check("an open model has a time, no cost, and the reason",
+      JSON.stringify(resinEstimate(openModel, both)) === JSON.stringify({ time: tall, cost: null, costRange: null, costUnknown: "open" }));
+check("the reason is said even with no time to show beside it",
+      resinEstimate(openModel, { timing: null, cost: price })?.costUnknown === "open");
+check("but not where nobody asked for a cost",
+      resinEstimate(openModel, { timing, cost: null })?.costUnknown === null);
+check("a ticket never measured says that, and so does a reason this version does not know",
+      resinEstimate({ ...ticket, volumeMm3: null }, both)?.costUnknown === "not_measured" &&
+      resinEstimate({ ...ticket, volumeMm3: null, volumeUnknown: "from_the_future" }, both)?.costUnknown === "not_measured");
 check("with one setting there is one figure, with none there is nothing",
       resinEstimate(ticket, { timing: null, cost: price })?.time === null && resinEstimate(ticket, { timing: null, cost: null }) === null);
 check("nor is there anything to estimate once it is printed or declined",

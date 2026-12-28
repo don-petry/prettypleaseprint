@@ -73,6 +73,9 @@ case "${1:-}" in
         [ ! -e "$S/down-fail" ] || exit 1
         if [ -f "$S/raised" ]; then while read -r n; do rm -f "$S/c/$n"; done <"$S/raised"; rm -f "$S/raised"; fi
         exit 0 ;;
+    esac
+    case " $* " in
+      *" run --rm migrate "*"scripts/remeasure-volumes.ts "*) echo "  0 would change, 1 already right, 0 could not be measured"; exit 0 ;;
     esac ;;
   container)
     # container inspect -f '{{.State.Running}}' <name>
@@ -364,7 +367,7 @@ ft
 t "32 the whole run passes and puts all three env files back, content and mode"
 rc 0; restored; out "DONE failed=0"; no_out "PARTIAL RUN"
 out "restored .env, .env.backup, .env.docker; stack down; logs in $LOGS"
-eq "steps that passed" "$(grep -c PASS "$LOGS/summary.txt")" "27"
+eq "steps that passed" "$(grep -c PASS "$LOGS/summary.txt")" "28"
 eq "the suites, in order" "$(suites_run)" "$ALL_SUITES"
 
 t "39 up and down are both aimed at the project ppp-fulltest with the three files and the profile"
@@ -393,6 +396,7 @@ eq "position of the scan relative to up" \
 t "the image pins look at what this run built, under the registry the env file names"
 logged '^docker run --rm --entrypoint sh ghcr\.io/octo/ppp-app:full-test-local -c command -v npm$'
 logged '^docker run --rm --entrypoint sh ghcr\.io/octo/ppp-migrate:full-test-local -c \./node_modules/\.bin/prisma'
+logged 'run --rm migrate \./node_modules/\.bin/tsx scripts/remeasure-volumes\.ts$'
 not_logged ':latest'
 
 t "33 env files that were absent before are absent afterwards"

@@ -484,7 +484,18 @@
     "timeLimits": "Incliner le modèle ou ajouter des supports change la hauteur. Si le slicer donne une durée, fiez-vous plutôt à elle.",
     "cost": "Coût de la résine",
     "costBasis": "{ml} ml de résine pour {count, plural, one {un exemplaire} other {# exemplaires}}, dont {extra} % en plus pour les supports et les pertes.",
-    "costLimits": "Le modèle est compté plein : l’évider réduit le coût."
+    "costLimits": "Le modèle est compté plein : l’évider réduit le coût.",
+    "range": "de {from} à {to}",
+    "costRangeBasis": "De {from} à {to} ml de résine pour {count, plural, one {un exemplaire} other {# exemplaires}}, dont {extra} % en plus pour les supports et les pertes.",
+    "costRangeWhy": "Des parties de ce modèle occupent en partie la même place, et le fichier ne dit pas si elle est pleine ou creuse : voici donc le minimum et le maximum possibles.",
+    "unknown": "inconnu",
+    "costUnknown": {
+      "open": "Le coût dépend du volume du modèle, et sa surface n’est pas fermée : elle a un trou, ou des faces qui ne se raccordent pas. Réparez-le dans le trancheur et envoyez-le à nouveau.",
+      "overlap": "Le coût dépend du volume du modèle, et ses parties partagent trop de place, ou des faces entières, pour que le fichier permette de le connaître. Fusionnez-les en une seule et envoyez-le à nouveau.",
+      "too_large": "Le coût dépend du volume du modèle, et celui-ci a plus de triangles ou de parties que l’application n’en vérifie.",
+      "unreadable": "Le coût dépend du volume du modèle, et ce fichier contient autre chose qu’une simple forme fermée.",
+      "not_measured": "Le coût dépend du volume du modèle, qui n’a pas été mesuré pour ce ticket."
+    }
   },
   "ownerControls": {
     "needsYes": "Celui-ci attend un oui",

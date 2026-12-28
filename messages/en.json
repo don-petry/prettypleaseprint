@@ -484,7 +484,18 @@
     "timeLimits": "Tilting the model or adding supports changes the height. If the slicer gives a time, trust that instead.",
     "cost": "Resin cost",
     "costBasis": "{ml} mL of resin for {count, plural, one {one copy} other {# copies}}, including {extra}% for supports and waste.",
-    "costLimits": "Counted as a solid model: hollowing it lowers the cost."
+    "costLimits": "Counted as a solid model: hollowing it lowers the cost.",
+    "range": "{from} to {to}",
+    "costRangeBasis": "{from} to {to} mL of resin for {count, plural, one {one copy} other {# copies}}, including {extra}% for supports and waste.",
+    "costRangeWhy": "Parts of this model share some space, and the file does not say whether that is solid or hollow, so this is the least and the most it can be.",
+    "unknown": "not known",
+    "costUnknown": {
+      "open": "The cost follows from how much the model encloses, and its surface is not closed: it has a hole, or faces that do not line up. Repairing it in the slicer and uploading it again fixes that.",
+      "overlap": "The cost follows from how much the model encloses, and its parts share so much space, or whole faces, that the file does not settle it. Merging them into one and uploading it again fixes that.",
+      "too_large": "The cost follows from how much the model encloses, and this one has more triangles or parts than are checked.",
+      "unreadable": "The cost follows from how much the model encloses, and this file holds something that is not a plain closed shape.",
+      "not_measured": "The cost follows from how much the model encloses, and that has not been measured for this ticket."
+    }
   },
   "ownerControls": {
     "needsYes": "This one needs a yes",

@@ -101,27 +101,47 @@ know which. It is worked out when the ticket is read, so a changed build volume
 applies to the tickets already waiting. A ticket from before the numbers were
 stored has none and shows no warning; its rounded text is not used instead.
 
-What the mesh encloses is measured too (`volumeMm3`, `src/lib/mesh-volume.ts`),
-and is null whenever the mesh does not settle it, because summing triangles
-gives a number for any mesh, right or wrong:
+What the mesh encloses is measured too (`src/lib/mesh-volume.ts`). Summing
+triangles gives a number for any mesh, right or wrong, so the answer is one of
+three: a figure (`volumeMm3`), a range (`volumeMinMm3`, `volumeMaxMm3`), or why
+there is neither (`volumeUnknown`).
 
-- **Every edge must be used by exactly two triangles, once in each direction.**
-  A hole, a flipped triangle or an edge shared by four fails that. Corners are
-  matched on equal coordinates, with no tolerance.
+- **Along every edge the triangles must run as often one way as the other.** A
+  hole or a flipped triangle fails that, and the volume is not known (`open`).
+  Corners are matched on equal coordinates, with no tolerance, and there is no
+  guess at how large the hole is.
 - **Each shell is measured by itself** and its size taken, so a part that is
-  inside out is not subtracted from the others.
-- **Shells whose boxes overlap are not known.** One may be a cavity in the
-  other, run through it or sit beside it, and the mesh does not say which.
-- **A mesh over two million triangles is not checked.** The tables take about
-  55 bytes a triangle, so 110 MB at that size, and half a second. At the most
-  an upload can hold it would be several times that, for an optional figure.
+  inside out is not subtracted from the others. An edge used four times joins
+  nothing, for that reason: two parts that touch along it stay two. Parts back
+  to back with whole faces left in between cannot be told apart that way and are
+  not known (`overlap`).
+- **Space that is inside twice is in doubt.** It may be a cavity in a part or
+  two parts run together, and slicers do not agree on it. So the most counts it
+  once and the least not at all; a cavity is never counted as solid without the
+  other end beside it. Up to **5%** apart, the middle is given as one figure,
+  which is then at most 2.6% out. Further apart it is a range. If the least is
+  under half of the most, it is not known (`overlap`).
+- **That space is sampled**, down 256 × 256 columns, each at a fixed random
+  place in its cell. The columns measure the whole model too, whose volume the
+  triangles give exactly, and count only when they are within 1% of it. When
+  they are not, or the mesh crosses them too often, the boxes around the shells
+  bound it instead: cruder, but certain. A shell that passes through itself is
+  not caught then.
+- **A mesh over two million triangles is not checked** (`too_large`), nor one of
+  over two thousand shells. The tables take about 55 bytes a triangle, so 110 MB
+  at that size; the columns come after them and take at most 32 MB. A
+  model of 1.3 million triangles takes under two seconds. At the most an upload
+  can hold it would be several times that, for an optional figure.
 - In a 3MF, units and transforms apply, and anything skipped, unreadable or
   beyond plain triangles (a lattice, a surface, an object marked as not
-  printed) makes the whole file unknown.
+  printed) makes the whole file unknown (`unreadable`).
 
-One shell that passes through itself is not caught; the overlap counts twice.
+It is measured once, on arrival. `scripts/remeasure-volumes.ts` measures every
+ticket's file again, for when this gets better
+([Measuring the models again](deployment.md#measuring-the-models-again)). The
+library stores no volume: an entry's file is measured when it is requested.
 
-`npm run verify:models` covers all of this with 141 checks, including a PDF and
+`npm run verify:models` covers all of this with 159 checks, including a PDF and
 an ELF binary renamed `.stl`, an STL that lies about its triangle count, a
 traversal path inside a 3MF, and a zip bomb.
 
@@ -469,7 +489,8 @@ in a material **the owner has marked as resin** shows a rough time and cost
 - Nothing is read into a material's name. The mark is on the material, is
   copied onto the ticket when it is opened, and is never set by a migration.
 - Every setting and measurement has to be there. With one missing that figure
-  is not shown; there is no default and no zero.
+  is not shown; there is no default and no zero. A volume that is a range gives
+  a cost that is one, and where it is not known the ticket says why.
 - Each says beside it what it assumes: one plate, the height as the file lies,
   a solid model. A slicer's figure is better, and the ticket says so.
 - They are worked out when read and stored nowhere, so a corrected setting

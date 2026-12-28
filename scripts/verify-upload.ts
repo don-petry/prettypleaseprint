@@ -10,6 +10,7 @@
  * DESTRUCTIVE: wipes users, stories and invites. Development database only.
  */
 import "./_env";
+import { spawnSync } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -120,6 +121,24 @@ function binaryStl(x: number, y: number, z: number): Uint8Array {
 }
 
 /** The same box with its last triangle left off: printable, but not closed. */
+/** Two 20 mm cubes that share `shared` mm of their width. */
+function crossingStl(shared: number): Uint8Array {
+  const one = binaryStl(20, 20, 20);
+  const triangles = (one.length - 84) / 50;
+  const both = new Uint8Array(84 + triangles * 100);
+  both.set(one);
+  both.set(one.subarray(84), one.length);
+  const view = new DataView(both.buffer);
+  view.setUint32(80, triangles * 2, true);
+  for (let t = triangles; t < triangles * 2; t++) {
+    for (let v = 0; v < 3; v++) {
+      const at = 84 + t * 50 + 12 + v * 12;
+      view.setFloat32(at, view.getFloat32(at, true) + 20 - shared, true);
+    }
+  }
+  return both;
+}
+
 function openStl(x: number, y: number, z: number): Uint8Array {
   const whole = binaryStl(x, y, z);
   const open = whole.slice(0, whole.length - 50);
@@ -621,7 +640,54 @@ async function main() {
       check("a model that is not closed is accepted, with no volume stored",
             (await db.story.findUnique({ where: { id: open } }))?.volumeMm3 === null);
       const openSeen = await estimate(aylaB, open);
-      check("and shows a time and no cost", openSeen.shows === "time" && !openSeen.html.includes("Resin cost"), `${openSeen.shows}`);
+      check("and shows a time, and why there is no cost", openSeen.shows === "time no-cost" &&
+            openSeen.html.includes("not known") && openSeen.html.includes("its surface is not closed"), `${openSeen.shows}`);
+
+      const crossing = await send("crossing.stl", crossingStl(5), { ...inResin, title: "Two in one place", quantity: "1" });
+      sent.push(crossing);
+      const crossed = await db.story.findUnique({ where: { id: crossing } });
+      check("parts that share space are stored as a range, and no figure",
+            crossed?.volumeMm3 === null && Math.abs(crossed.volumeMinMm3! - 12000) < 60 && Math.abs(crossed.volumeMaxMm3! - 14000) < 60,
+            `${crossed?.volumeMinMm3} to ${crossed?.volumeMaxMm3}`);
+      const crossedSeen = await estimate(aylaB, crossing);
+      check("and shown as one", crossedSeen.shows === "time cost-range" && crossedSeen.html.includes("€0.50 to €0.59"), `${crossedSeen.shows}`);
+      const crossedAgain = Number(((await (await requeue(aylaB, crossing, {})).json()) as { story?: { id?: number } }).story?.id);
+      sent.push(crossedAgain);
+      check("print again carries the range", (await estimate(aylaB, crossedAgain)).shows === "time cost-range");
+      const openAgain = Number(((await (await requeue(aylaB, open, {})).json()) as { story?: { id?: number } }).story?.id);
+      sent.push(openAgain);
+      check("and the reason", (await estimate(aylaB, openAgain)).shows === "time no-cost");
+
+      // As tickets from before any of this stand: nothing known, no reason.
+      const none = { volumeMm3: null, volumeMinMm3: null, volumeMaxMm3: null, volumeUnknown: null };
+      const old = [cube, open, crossing];
+      const rows = () => db.story.findMany({ where: { id: { in: sent } }, orderBy: { id: "asc" } });
+      const right = await rows();
+      await db.story.updateMany({ where: { id: { in: old } }, data: none });
+      const lost = await rows();
+      check("a ticket that was never measured says so", (await estimate(aylaB, cube)).html.includes("has not been measured for this ticket"));
+      const remeasure = (...args: string[]) => {
+        const run = spawnSync("node_modules/.bin/tsx", ["scripts/remeasure-volumes.ts", ...args], { encoding: "utf8" });
+        return { status: run.status, said: run.stdout + run.stderr };
+      };
+      const refs = (said: string) => old.filter((id) => said.includes(`PPP-${100 + id}  not measured ->`)).length;
+      const dry = remeasure();
+      check("measuring again says what it would change", dry.status === 0 && refs(dry.said) === 3, dry.said);
+      check("and by itself changes nothing", JSON.stringify(await rows()) === JSON.stringify(lost));
+      const applied = remeasure("--apply");
+      check("told to, it puts back what the upload measured", applied.status === 0 &&
+            JSON.stringify((await rows()).map(({ updatedAt: _, ...row }) => row)) ===
+              JSON.stringify(right.map(({ updatedAt: _, ...row }) => row)), applied.said);
+      check("without a ticket looking touched",
+            JSON.stringify((await rows()).map((row) => row.updatedAt)) === JSON.stringify(lost.map((row) => row.updatedAt)));
+      const twice = remeasure("--apply");
+      check("a second time there is nothing to change", twice.status === 0 && twice.said.includes(" 0 changed,"), twice.said);
+      await db.story.update({ where: { id: open }, data: { ...none, storageKey: "models/not/there.stl" } });
+      const missing = remeasure("--apply");
+      check("a file that is not there is named, and its ticket left as it was",
+            missing.status === 1 && missing.said.includes(`PPP-${100 + open}  left as it was: its file is not there`) &&
+            (await db.story.findUnique({ where: { id: open } }))?.volumeUnknown === null, missing.said);
+      check("an option it does not have stops it", remeasure("--aply").status === 1);
 
       const other = await send("petg.stl", binaryStl(20, 20, 20), { material: "PETG", colorName: "Slate", title: "In PETG" });
       sent.push(other);
@@ -632,7 +698,7 @@ async function main() {
       check("printed again in resin, it does", (await estimate(aylaB, movedId)).shows === "time cost");
 
       await setResin({ resinCost: null });
-      check("with no price there is only a time", (await estimate(aylaB, cube)).shows === "time");
+      check("with no price there is only a time", (await estimate(aylaB, cube)).shows === "time" && (await estimate(aylaB, open)).shows === "time");
       await setResin({ resinTiming: null });
       check("with neither there is nothing", (await estimate(aylaB, cube)).shows === null);
       await setResin({ resinTiming: timing });

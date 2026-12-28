@@ -445,7 +445,7 @@ step 3 needs only these two.
 
 It gets its own overlay and its own service because neither existing image can
 run it: the runner carries only the Next standalone bundle, and the migrator
-deliberately installs three packages and copies only `prisma/`. That overlay
+deliberately installs four packages and little besides `prisma/`. That overlay
 builds from source, runs inside the compose network (production publishes no
 port for MinIO, so the host cannot reach it), and hands the files it writes to
 uid 1001 — the app's user — so the app can read them afterwards.
@@ -1108,10 +1108,33 @@ fields stay locked.
 layer takes as long to cure with six models in it as with one. It goes by the
 height as the file lies, so tilting the model or adding supports makes it
 longer. To set it well, compare it with a few real prints and adjust the
-seconds. **The cost** is for every copy, as solid models. It needs a volume,
-and an open model, one of overlapping parts or one over two million triangles
-has none: such a ticket shows a time and no cost. Tickets from before this
-existed show neither.
+seconds. **The cost** is for every copy, as solid models. It follows from how
+much the model encloses, measured when it arrives. Where parts of a model share
+some space the file does not say whether that is solid or hollow: up to 5%
+between the two gives the figure in the middle, more than that gives both ends,
+"€0.50 to €0.59". Where there is no saying, the ticket gives the reason: the
+surface is not closed, the parts share too much, the file has over two million
+triangles or two thousand parts, or it holds something that is not a plain
+shape.
+
+### Measuring the models again
+
+What a model encloses is measured once and kept on the ticket. So after an
+upgrade that measures better, and for tickets from before it was measured at
+all, run this once, with the stack up. It says what would change and writes
+nothing:
+
+```bash
+docker compose --env-file .env.docker -f docker-compose.prod.yml \
+  run --rm migrate ./node_modules/.bin/tsx scripts/remeasure-volumes.ts
+```
+
+Then the same with `--apply` at the end to write it. Use the `-f` files you
+deploy with. It reads the models and changes only the volume on tickets,
+finished ones included, because *Print again* copies it from there. Library
+entries keep none; their file is measured each time one is requested. A second
+run finds nothing to change. A ticket whose file is missing is named and left as
+it was, and the command then exits 1.
 
 ### Language
 
