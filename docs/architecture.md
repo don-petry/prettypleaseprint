@@ -348,7 +348,8 @@ The API's own `download_url` is not used; the address is built from the file's
 id. A redirect from anything else, or a second one, is an error as before.
 
 That API also needs a token, the operator's, in `THINGIVERSE_TOKEN`. One
-function sends it, as a header, to the API's origin only. `fetch` is never left
+function sends it, as a header, to the API's origin only, and so does
+[a search](#searching-other-sites). `fetch` is never left
 to follow the redirect: the second request is built from nothing, so there is
 no header to strip. An error from the first is logged by name and cause rather
 than whole, and a token that could not be a header is refused before `fetch`
@@ -380,6 +381,58 @@ requester's behalf without pretending to be a browser.
 (`scripts/stubs/printables-stub.mjs` and `thingiverse-stub.mjs`), because most
 of the above is refusals and a refusal can only be tested against a far end
 willing to misbehave.
+
+## Searching other sites
+
+Where `SEARCH_SOURCES` names a site, the library's search box has a second
+button, and `/library/search` shows the library's matches and then each site's.
+[Deployment](deployment.md#searching-other-sites) covers switching it on.
+
+**Each site answers for itself.** The page asks them all at once and draws one
+section per site as it arrives (`<Suspense>`), so the library's matches never
+wait. A site has eight seconds. One that is slow, down, or answering nonsense
+is an answer like any other, `{ ok: false, why }`, and its section names it and
+says what happened. The sections are also how a result stays under the name of
+the site it came from, which Thingiverse's terms ask for.
+
+**What goes out is the words.** `src/lib/site-search.ts` sends them with the
+instance's own credential and the app's name, to three fixed addresses, with
+redirects an error. Who is asking is used to count and goes no further. Neither
+the words nor an address are logged: MyMiniFactory takes its key in the address.
+
+**What comes back is not believed.** Every model is parsed against a schema,
+and one that does not fit is left out. Its page has to be on the site's own
+origin, or is built here from the id. Text is held to one line and a length,
+without the invisible characters that reverse what is around them.
+
+**Free, as far as each site says.** Cults3D is asked for free designs only, and
+one that comes back with a price is dropped. MyMiniFactory marks what is in its
+store, and those are dropped. Thingiverse's API lists no price at all.
+
+**Pictures pass through the app**, because the browser may only load its own:
+`img-src` did not move. A route that fetches an address from a request is the
+classic way to be made to fetch any address, so `/api/search/thumbnail` takes
+only one that a search signed, on one of the sites' picture hosts by exact name,
+with no redirect, up to 2 MB, and passes it on only if its first bytes are a
+raster image's. SVG is refused.
+
+**Asked as little as will do.** An answer is kept for ten minutes, for
+everybody, and two people asking at once share one request. Each site is asked
+at most 60 times in five minutes and 400 in a day, and one person may start 20
+searches in five minutes. A site that answers `429` is left alone for as long
+as it says. All of it is in memory and starts again with the app.
+
+**Requesting is importing.** On a Thingiverse result, where importing from
+there is on, **Request** opens `/upload?link=…`, which does what pasting the
+link does. The others hand no files to an app like this, so they open on their
+own site.
+
+**Not Printables.** It can be imported from, one model at a time and by link,
+and is not searched. It has no published API, and the terms of Prusa's websites,
+printables.com among them, rule out automated extraction of their contents.
+Searching is much nearer to that than fetching the one model somebody chose.
+
+`npm run verify:search` drives it against `scripts/stubs/search-stub.mjs`.
 
 ## Single sign-on
 
@@ -753,6 +806,8 @@ src/lib/
   import-http.ts         what the clients for those sites share: limits, and failing in words
   import-source.ts       what counts as a link, and which sources are on
   thingiverse.ts         the Thingiverse API: its token, and the one redirect allowed
+  search-source.ts       which sites are searched, what is sent, which hosts pictures come from — pure
+  site-search.ts         asking them: timeouts, memory, limits, and the pictures
   upload-slots.ts        how many models are held in memory at once
   upload-limits.ts       the three size limits, in one place
   storage.ts             model files on disk: atomic writes, generated keys
@@ -783,7 +838,7 @@ src/app/
   upload/                the request form: dropzone, wish, XHR progress
   story/[id]/            a ticket: viewer, facts, priority, conversation
   story/[id]/again/      the request form again, filled in from an old ticket
-  library/               the shared library: the grid, an entry, its request form, adding
+  library/               the shared library: the grid, an entry, its request form, adding; search/ asks other sites too
   history/               finished prints, filterable, with "Print again"
   me/                    your own tickets and the profile card; your language; the owner's single sign-on panel
   about/                 what the app is, its licence and source, who made it
@@ -805,6 +860,7 @@ src/app/api/
   catalog/               what can be asked for right now
   models/[id]/           the model's bytes, scoped like the ticket
   library/               list and add; [id]/ reads, edits, requests and serves one
+  search/thumbnail/      a picture from a search result
   helper/                the request token's routes, and the only ones that take it
   notifications/         the Activity feed
   openapi.json/          the document
@@ -822,13 +878,14 @@ scripts/
   provider-confirms-probe.ts verify:sso's other child: the auth endpoints with OIDC_CONFIRM_WITHOUT_AUTH_TIME=true
   verify-upload.ts       upload -> board -> ticket, and printing again
   verify-import.ts       a model from a link, and every way the far end can misbehave
-  stubs/                 stand-ins for Printables, Thingiverse and an OIDC provider
+  stubs/                 stand-ins for Printables, Thingiverse, the searched sites and an OIDC provider
   verify-queue.ts        the queue, the flow, priority, prints by person
   verify-frr.ts          the feature-request track, filed and triaged
   verify-benefits.ts     the owner-managed benefits catalogue
   verify-catalog.ts      the owner-managed material/colour catalogue
   verify-library.ts      the shared library, and which copy of a file outlives what
   picture-probe.ts       verify:library's child process: the queue for pictures
+  verify-search.ts       searching other sites, and what they can get wrong
   verify-helper.ts       the request token, and what it cannot do
   verify-api.ts          the JSON API, the document and the console
   verify-passkey.ts      WebAuthn in a real browser

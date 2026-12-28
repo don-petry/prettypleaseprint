@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { printerName, requireUser } from "@/lib/authz";
 import { listLibrary } from "@/lib/library";
 import { formatBytes } from "@/lib/models";
+import { searchSources } from "@/lib/search-source";
 import { IdSchema } from "@/lib/stories";
 import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { bytesVoice, getClientMessages } from "@/i18n/server";
@@ -97,6 +98,12 @@ export default async function LibraryPage({
             <Link href={retired ? "/library?retired=1" : "/library"} className={`${quiet} py-[13px]`}>
               {t("clear")}
             </Link>
+          )}
+          {/* The same words, sent to the page that also asks other sites. */}
+          {!retired && searchSources().length > 0 && (
+            <Button type="submit" variant="ghost" formAction="/library/search">
+              {t("searchElsewhere")}
+            </Button>
           )}
         </form>
 

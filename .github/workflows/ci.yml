@@ -196,6 +196,13 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: npm run verify:library
+      # Searching other sites, from the library's box. One stand-in is all three
+      # of them, so this run calls nobody, and it can be slow, broken or hostile.
+      # In a browser too: the pictures have to load under the policy as it is.
+      - name: Search several sites from one box
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run verify:search
       # The request token, which the test overlay sets: what the owner's script
       # can do with it, and that it can do nothing else anywhere else.
       - name: The request token, and what it cannot do

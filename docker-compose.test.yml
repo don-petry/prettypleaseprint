@@ -23,6 +23,13 @@ services:
       # over .env.docker, so a real token is never sent to the stand-in.
       IMPORT_THINGIVERSE_BASE: http://thingiverse-stub:4030
       THINGIVERSE_TOKEN: stand-in-for-an-app-token
+      # Searching other sites is the environment's to switch on. All three go to
+      # one stand-in, and so do these credentials — none of them is a secret.
+      SEARCH_SOURCES: thingiverse,cults3d,myminifactory
+      SEARCH_BASE: http://search-stub:4040
+      CULTS3D_USERNAME: stand-in
+      CULTS3D_API_KEY: stand-in-for-a-cults-key
+      MYMINIFACTORY_API_KEY: stand-in-for-a-myminifactory-key
       # Off unless a deployment sets it. `verify:helper` has the same value, and
       # looks at an app without one by itself.
       REQUEST_TOKEN: stand-in-for-a-request-token-0123456789
@@ -86,6 +93,19 @@ services:
       - ./scripts/stubs/thingiverse-stub.mjs:/stub/thingiverse-stub.mjs:ro
     ports:
       - "${THINGIVERSE_STUB_PORT:-4030}:4030"
+  # The three sites the search page asks, for `verify:search`, on one port. See
+  # scripts/stubs/search-stub.mjs.
+  search-stub:
+    image: node:22-alpine
+    container_name: ppp-search-stub
+    command: ["node", "/stub/search-stub.mjs"]
+    environment:
+      STUB_ORIGIN: http://search-stub:4040
+      STUB_ELSEWHERE_ORIGIN: http://search-stub:4041
+    volumes:
+      - ./scripts/stubs/search-stub.mjs:/stub/search-stub.mjs:ro
+    ports:
+      - "${SEARCH_STUB_PORT:-4040}:4040"
   # A stand-in OpenID Connect provider, for `verify:sso` — one that can be told
   # who is signing in, and told to lie. See scripts/stubs/oidc-stub.mjs.
   # Published so the suite can follow the browser's half of the redirect.

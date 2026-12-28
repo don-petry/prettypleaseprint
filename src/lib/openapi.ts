@@ -1519,6 +1519,28 @@ export async function buildOpenApiDocument() {
         },
       },
 
+      "/api/search/thumbnail": {
+        get: {
+          tags: ["library"],
+          summary: "A picture from a search result",
+          description:
+            "The pictures on `/library/search`, which a browser may only load from here. Both parameters come " +
+            "from an address that page wrote; no other is fetched. There only where `SEARCH_SOURCES` is set.",
+          parameters: [
+            { name: "url", in: "query", required: true, schema: { type: "string" } },
+            { name: "sig", in: "query", required: true, schema: { type: "string" } },
+          ],
+          responses: {
+            "200": {
+              description: "A PNG, JPEG, GIF, WebP or AVIF of at most 2 MB.",
+              content: { "image/*": { schema: { type: "string", format: "binary" } } },
+            },
+            "404": errorResponse("Not an address this app wrote, or no picture there."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
       "/api/notifications": {
         get: {
           tags: ["activity"],

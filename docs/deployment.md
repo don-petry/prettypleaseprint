@@ -985,6 +985,52 @@ construction — they choose a model, never an address — and the
 [security notes](security-audit.md#importing-from-a-link) set out what was
 checked and what is accepted.
 
+### Searching other sites
+
+Off by default. Switched on, the library's search box can also ask other model
+sites, and shows what they have after the library's own matches:
+
+```sh
+SEARCH_SOURCES="thingiverse,cults3d"
+```
+
+It is read from `.env.docker` only, so restart the app after changing it. Each
+site needs a credential of yours:
+
+| Name | What it needs | Where it comes from | A result can be |
+|---|---|---|---|
+| `thingiverse` | `THINGIVERSE_TOKEN` | [A token for Thingiverse](#a-token-for-thingiverse); the one importing uses | requested, if importing from Thingiverse is on; otherwise opened there |
+| `cults3d` | `CULTS3D_USERNAME`, `CULTS3D_API_KEY` | Your nickname, and an API key created from <https://cults3d.com/en/pages/graphql>. A read-only key is enough | opened there |
+| `myminifactory` | `MYMINIFACTORY_API_KEY` | An app you create from <https://www.myminifactory.com/pages/for-developers> | opened there |
+
+Before switching one on:
+
+- **Read its terms.** You accept them when you get the credential, and whether
+  this use suits them is yours to decide. [Thingiverse's](https://www.thingiverse.com/legal/api)
+  want its content recognisable as its own beside anybody else's, which is why
+  every result stands under its site's name, and rule out an app that competes
+  with it. [MyMiniFactory's guidelines](https://www.myminifactory.com/pages/api-guidelines)
+  ask you to get in touch first if you are building a search engine.
+- **It needs outbound HTTPS** to `api.thingiverse.com` and
+  `cdn.thingiverse.com`; `cults3d.com` and `images.`, `files.` and
+  `fbi.cults3d.com`; `www.myminifactory.com` and `cdn.`, `cdn2.`, `dl.`,
+  `dl2.`, `dl4.` and `images2.myminifactory.com`. The second and later ones are
+  for pictures. A picture on any other host is left out.
+- **The words people search for go to those sites**, from this server's
+  address. Nothing about who typed them does, and they are not logged here. The
+  page says so under the box.
+- **A misspelt name, or a missing credential, stops the app**, as with
+  `IMPORT_SOURCES`, with a log line naming the variable and never its value.
+- **It is careful with your credentials.** Answers are kept for ten minutes,
+  and there is a limit for each site and each person
+  ([the numbers](architecture.md#searching-other-sites)). Imports from
+  Thingiverse are not counted in it but do count at Thingiverse.
+- **Results are not checked by anybody here.** Free ones only, as far as the
+  site says which are.
+
+Printables is not among them;
+[the architecture notes](architecture.md#searching-other-sites) say why.
+
 ### A token for your own script
 
 Off by default. With it set, a script of yours can add models to the library

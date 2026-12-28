@@ -83,6 +83,7 @@ none of these.
 | `POST` | `/api/library/{id}/request` | Open a request for it: an upload's fields, without the file. |
 | `GET` | `/api/library/{id}/model` | The entry's bytes. |
 | `GET` | `/api/library/{id}/picture` | A still picture of it, as a PNG. `404` when it cannot be drawn. |
+| `GET` | `/api/search/thumbnail` | A picture on the page that searches other sites. Takes only addresses that page wrote. |
 | `GET` | `/api/openapi.json` | This surface, machine-readable. |
 | | `/api/auth/*` | Every Better Auth endpoint — sign-in, passkeys, admin, reset. |
 
