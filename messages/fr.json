@@ -101,8 +101,10 @@
   "reauth": {
     "lead": "Vous allez changer qui peut entrer. Un mot de passe ou une clé d’accès confirme que c’est bien vous au clavier, et pas un navigateur que quelqu’un a laissé ouvert.",
     "leadSso": "Vous allez changer qui peut entrer. Vous reconnecter avec {name} confirme que c’est bien vous au clavier, et pas un navigateur que quelqu’un a laissé ouvert.",
+    "leadSsoHeld": "Vous allez changer qui peut entrer. Un aller-retour par {name} confirme que ce navigateur y est toujours connecté à votre nom.",
     "withSso": "Confirmer avec {name}",
-    "ssoNotConfirmed": "Votre nouvelle connexion avec {name} n’a pas confirmé que c’est bien vous : il faut que l’on vous y redemande vos identifiants, à l’instant même. Réessayez, ou utilisez une clé d’accès ou votre mot de passe si vous en avez un."
+    "ssoNotConfirmed": "Votre nouvelle connexion avec {name} n’a pas confirmé que c’est bien vous : il faut que l’on vous y redemande vos identifiants, à l’instant même. Réessayez, ou utilisez une clé d’accès ou votre mot de passe si vous en avez un.",
+    "ssoNotConfirmedHeld": "{name} n’a pas confirmé que c’est bien vous. Continuez-y avec le compte relié au vôtre ici, puis réessayez. Une clé d’accès ou votre mot de passe conviennent aussi, si vous en avez un."
   },
   "setPassword": {
     "ssoOnly": {

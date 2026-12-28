@@ -8,7 +8,7 @@ import { isFreshAuth } from "@/lib/reauth";
 import { AuthShell, H1, Kicker, Lead, Notice } from "@/components/ui";
 import { ReauthForm } from "./reauth-form";
 import { safeRedirect } from "@/lib/safe-redirect";
-import { authMethods, oidcConfig } from "@/lib/auth-methods";
+import { authMethods, oidcConfig, reauthWays } from "@/lib/auth-methods";
 import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { currentIssuerAccounts } from "@/lib/oidc-flow";
 import { getClientMessages } from "@/i18n/server";
@@ -39,28 +39,34 @@ export default async function ReauthPage({
   const waysIn = await getTranslations("waysIn");
   const methods = authMethods();
   const sso = oidcConfig();
-  // The printer owner is never linked by address, so for an owner who has not
-  // connected the provider on /me, signing in through it confirms nothing — it
-  // is refused. Not offered, then.
-  const ownerUnconnected =
-    sso !== null &&
-    user.role === "admin" &&
-    (await db.user.count({ where: { id: user.id, accounts: { some: currentIssuerAccounts(sso.issuer) } } })) === 0;
-  const ssoName = sso && !ownerUnconnected ? (sso.name ?? waysIn("sso.defaultName")) : null;
-
   const row = await db.user.findUnique({
     where: { id: user.id },
-    select: { username: true, displayUsername: true },
+    select: { username: true, displayUsername: true, _count: { select: { passkeys: true } } },
   });
+  // Only what can work for this person — see `reauthWays`.
+  const ways = reauthWays({
+    local: methods.local,
+    sso,
+    admin: user.role === "admin",
+    connected: sso !== null && (await db.account.count({ where: { userId: user.id, ...currentIssuerAccounts(sso.issuer) } })) > 0,
+    // Somebody who came in through single sign-on and never chose a username
+    // has no password to be asked for.
+    hasPassword: Boolean(row?.username),
+    hasPasskey: (row?._count.passkeys ?? 0) > 0,
+  });
+  const ssoName = sso && ways.sso ? (sso.name ?? waysIn("sso.defaultName")) : null;
+  // What a trip to the provider shows depends on whether it has to ask again,
+  // and the words promise no more than that.
+  const held = sso?.confirmsWithoutAuthTime === true;
 
   return (
     <AuthShell>
       <Kicker>One more time, please</Kicker>
       <H1>Is that still you?</H1>
       <Lead>
-        {methods.local
+        {ways.password || ways.passkey || (methods.local && !ssoName)
           ? t("lead")
-          : t("leadSso", { name: ssoName ?? waysIn("sso.defaultName") })}
+          : t(held ? "leadSsoHeld" : "leadSso", { name: ssoName ?? waysIn("sso.defaultName") })}
       </Lead>
 
       {/* A confirmation through the provider that came back refused — most
@@ -68,7 +74,7 @@ export default async function ReauthPage({
           again (`ssoProfile` in src/lib/oidc-flow.ts). */}
       {error && ssoName && (
         <div className="mb-[22px]">
-          <Notice tone="warn">{t("ssoNotConfirmed", { name: ssoName })}</Notice>
+          <Notice tone="warn">{t(held ? "ssoNotConfirmedHeld" : "ssoNotConfirmed", { name: ssoName })}</Notice>
         </div>
       )}
 
@@ -77,7 +83,8 @@ export default async function ReauthPage({
           next={target}
           username={row?.username ?? ""}
           displayUsername={row?.displayUsername ?? row?.username ?? ""}
-          local={methods.local}
+          password={ways.password}
+          passkey={ways.passkey}
           ssoLabel={ssoName ? t("withSso", { name: ssoName }) : null}
         />
       </NextIntlClientProvider>

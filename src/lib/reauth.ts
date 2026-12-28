@@ -31,7 +31,8 @@ import { FRESH_AUTH_SECONDS } from "@/lib/auth-rules";
  * written — see `ssoAuthenticatedAt` in src/lib/oidc-flow.ts — so a provider
  * that waves a held session through does not mint freshness. Confirming
  * through the provider asks it for a fresh login and refuses an answer that
- * is not one.
+ * is not one — unless the host has said a provider that cannot tell may confirm
+ * anyway (`OIDC_CONFIRM_WITHOUT_AUTH_TIME`, `reauthVerdict` in the same file).
  *
  * The cost of doing it this way is one superseded session row per re-auth.
  * That was the deciding trade when the window was thirty days; at twenty idle

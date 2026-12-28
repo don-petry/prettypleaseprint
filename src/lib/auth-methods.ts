@@ -75,6 +75,13 @@ export type OidcConfig = {
   signup: OidcSignup;
   /** Sent to the provider as `prompt`, when a host asks for one. */
   prompt: OidcPrompt | undefined;
+  /**
+   * May a trip to the provider that this app asked for confirm it is somebody,
+   * when the provider's token does not say when they authenticated? Off unless
+   * the host says so — see `reauthVerdict` in src/lib/oidc-flow.ts for what it
+   * gives up and what it does not.
+   */
+  confirmsWithoutAuthTime: boolean;
 };
 
 /**
@@ -141,6 +148,15 @@ export function oidcConfig(env: Env = process.env): OidcConfig | null {
     );
   }
 
+  // Strict, unlike a flag that is only ever for the suites: this one loosens
+  // something, so what was meant has to be what was typed.
+  const confirms = env.OIDC_CONFIRM_WITHOUT_AUTH_TIME?.trim().toLowerCase() || "false";
+  if (confirms !== "true" && confirms !== "false") {
+    throw new Error(
+      `OIDC_CONFIRM_WITHOUT_AUTH_TIME is ${JSON.stringify(env.OIDC_CONFIRM_WITHOUT_AUTH_TIME)}; it must be true or false, or unset.`,
+    );
+  }
+
   const base = rawIssuer.replace(/\/+$/, "");
   return {
     issuer: base,
@@ -150,6 +166,7 @@ export function oidcConfig(env: Env = process.env): OidcConfig | null {
     name: env.OIDC_NAME?.trim() || null,
     signup,
     prompt: prompt as OidcPrompt | undefined,
+    confirmsWithoutAuthTime: confirms === "true",
   };
 }
 
@@ -204,6 +221,34 @@ export function mayProvision(r: ProvisionRequest): { ok: true } | { ok: false; r
   if (!r.invited) return { ok: false, reason: "no_invitation" };
   if (!r.claimingLink) return { ok: false, reason: "no_link" };
   return { ok: true };
+}
+
+/**
+ * What `/reauth` offers somebody to confirm it is them with.
+ *
+ * Only what can work for them: a password box for somebody with no password,
+ * or a passkey button for somebody with no passkey, is a dead end — and an
+ * admin who has only ever come in through the provider has neither.
+ *
+ * The provider is left out for an admin who has not connected it, because an
+ * admin is never linked by address and signing in would be refused. Where the
+ * provider confirms without an `auth_time` it is left out for anybody not
+ * connected: only the identity that already opens the account counts there.
+ */
+export function reauthWays(w: {
+  local: boolean;
+  /** Null when single sign-on is off. */
+  sso: { confirmsWithoutAuthTime: boolean } | null;
+  admin: boolean;
+  connected: boolean;
+  hasPassword: boolean;
+  hasPasskey: boolean;
+}): { sso: boolean; passkey: boolean; password: boolean } {
+  return {
+    sso: w.sso !== null && (w.connected || (!w.admin && !w.sso.confirmsWithoutAuthTime)),
+    passkey: w.local && w.hasPasskey,
+    password: w.local && w.hasPassword,
+  };
 }
 
 /**

@@ -619,7 +619,7 @@ them.
 | The discovery document names another issuer, or sends keys or tokens over plain HTTP | Its `issuer` must be `OIDC_ISSUER`, every endpoint must be `https://` when the issuer is, and it is re-read and re-checked each time a sign-in starts. The ID token's `iss` is held to `OIDC_ISSUER` too, not to whatever the document said. ★ |
 | Userinfo answers for somebody else | When the ID token carries no address and userinfo is asked, userinfo's `sub` must be the token's. ★ |
 | A new provider's subjects overlap the old one's | Identities are filed under issuer and subject together, so a subject at a different issuer opens nothing. ★ |
-| "Confirm it is you" is a click on a provider session left open | The re-authentication asks for `prompt=login` and `max_age=0` and is refused unless the ID token says the person authenticated under two minutes before it was issued (`iat − auth_time`, both on the provider's clock, with `iat` within ten minutes of this server's) — or does not say. A session opened through the provider dates from its `auth_time`, so an ordinary sign-in on an old provider session is not fresh either. ★ |
+| "Confirm it is you" is a click on a provider session left open | The re-authentication asks for `prompt=login` and `max_age=0` and is refused unless the ID token says the person authenticated under two minutes before it was issued (`iat − auth_time`, both on the provider's clock, with `iat` within ten minutes of this server's) — or does not say. A session opened through the provider dates from its `auth_time`, so an ordinary sign-in on an old provider session is not fresh either. A host can choose to accept an answer with no `auth_time`: [accepted, below](#accepted-and-worth-knowing). ★ |
 | The provider vouches for a stranger | A pending invitation is still required unless the host set `OIDC_SIGNUP=open`. ★ |
 | An address the provider has not verified opens an account | `email_verified` must be the boolean `true` — not the string, not absent — both where the profile is mapped and again in the gate. ★ ★ |
 | …or takes over an existing account | Linking requires the same claim; the provider is deliberately not a "trusted provider", which would link on its say-so alone. ★ |
@@ -877,6 +877,19 @@ back to `/me?sso=failed`.
   here. `OIDC_PROMPT=login` additionally asks the provider to prompt on every
   ordinary sign-in, for a shared machine; it is a request, not a check, and it
   is not the default.
+- **A host can let the provider confirm without saying when.** With
+  `OIDC_CONFIRM_WITHOUT_AUTH_TIME=true`, off by default and set only in the
+  environment, a re-authentication whose ID token has no `auth_time` counts.
+  That reopens S2 as far as a click on a provider session left open: somebody
+  at an unlocked browser signed in both here and there passes `/reauth`. It
+  exists for providers that offer nothing better. What it does not reopen: a
+  copied session cookie does not pass, since the provider has to answer as the
+  identity connected to that account; a request made by hand gains nothing,
+  since the account that asked is read from its session into the server's half of
+  the state, and the browser that comes back has to be signed in as it; an
+  ordinary sign-in is not fresh; and an `auth_time` that is there and old is
+  refused. *verify:sso: "where the host lets the provider confirm without an
+  auth_time" and the two sections after it.*
 - **An address the provider calls verified is believed.** If people can set
   their own address there and have it reported verified, they can claim an
   invited address or a member's. The app cannot see how the provider decided;

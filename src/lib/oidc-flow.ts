@@ -9,15 +9,17 @@
  * its subject to the token's, and keys an identity on the subject alone. Each
  * of those is closed here, and each is small enough to read in one sitting.
  *
- * The pure parts (`discoveryProblems`, `authTimeVerdict`, `ssoAccountId`) are
+ * The pure parts (`discoveryProblems`, `authTimeVerdict`, `reauthVerdict`,
+ * `ssoAccountId`) are
  * checked in every case by `verify:sso`; the rest by driving the stand-in
  * provider through the real redirects.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getOAuthState } from "better-auth/api";
 
-import type { OidcConfig } from "@/lib/auth-methods";
+import { OIDC_PROVIDER_ID, type OidcConfig } from "@/lib/auth-methods";
 import { FRESH_AUTH_SECONDS } from "@/lib/auth-rules";
+import { db } from "@/lib/db";
 
 // ---------------------------------------------------------------------------
 // Discovery
@@ -146,6 +148,8 @@ export const REAUTH_MAX_AGE_SECONDS = 120;
 export const CLOCK_SKEW_SECONDS = 600;
 /** The key, in the flow's server-side state, that marks it as a re-authentication. */
 export const REAUTH_MARK = "pppReauth";
+/** Beside it: the id of the account whose session asked. See `reauthVerdict`. */
+export const REAUTH_USER = "pppReauthUser";
 
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -181,6 +185,60 @@ export function authTimeVerdict(
   return age !== null && age <= REAUTH_MAX_AGE_SECONDS ? "fresh" : "stale";
 }
 
+export type ReauthVerdict = "ok" | "stale" | "missing" | "not_asked" | "other_person";
+
+/**
+ * May this answer from the provider confirm it is still them?
+ *
+ * Normally that is `authTimeVerdict` and nothing else. Some providers never
+ * send `auth_time` and cannot be asked to log somebody in again — Google is
+ * one — and there nobody could ever confirm anything. For those a host can set
+ * `OIDC_CONFIRM_WITHOUT_AUTH_TIME`, and then a completed trip to the provider
+ * counts. **That is weaker**: the provider may answer from a session it holds,
+ * so it shows that this browser is signed in there as them, not that anybody
+ * typed anything. Hence opt-in.
+ *
+ * What stands in for the missing claim is what this server knows about the
+ * trip, none of which is a caller's to say:
+ *
+ * - **It was asked for here, by the account it is for.** `askedBy` is read
+ *   from the session when the flow starts and kept in the server's half of its
+ *   state. A request that asks to re-authenticate with no session has none.
+ * - **The browser that comes back is still signed in as that account.**
+ * - **The identity that answers already opens that account** — or, when the
+ *   trip is an admin connecting the provider, opens no other. Whether that one
+ *   may be attached is then Better Auth's check on the address and `linkRule`.
+ *
+ * All three are asked of every confirmation while the setting is on, dated or
+ * not. And only an *absent* `auth_time` is let off: one that is there and old,
+ * or is not a number, is refused as ever.
+ */
+export function reauthVerdict(r: {
+  claims: { iat?: unknown; auth_time?: unknown };
+  nowSeconds: number;
+  confirmsWithoutAuthTime: boolean;
+  /** Is this the flow that connects the provider to an account? */
+  linking: boolean;
+  /** Who was signed in here when the flow started. */
+  askedBy: string | null;
+  /** Who is signed in in the browser that came back. */
+  signedInAs: string | null;
+  /** Whose account the identity that answered already opens. */
+  identityOf: string | null;
+}): ReauthVerdict {
+  const dated = authTimeVerdict(r.claims, r.nowSeconds);
+  if (!r.confirmsWithoutAuthTime) return dated === "fresh" ? "ok" : dated;
+
+  if (dated !== "fresh") {
+    if (r.claims.auth_time !== undefined) return "stale";
+    const { iat } = r.claims;
+    if (!finite(iat) || Math.abs(iat - r.nowSeconds) > CLOCK_SKEW_SECONDS) return "stale";
+  }
+  if (!r.askedBy || r.signedInAs !== r.askedBy) return "not_asked";
+  if (r.identityOf !== r.askedBy && !(r.linking && r.identityOf === null)) return "other_person";
+  return "ok";
+}
+
 /**
  * When a session opened through the provider counts as having been
  * authenticated, which is what `/reauth` measures (see src/lib/reauth.ts).
@@ -199,13 +257,27 @@ export function ssoAuthenticatedAt(claims: { iat?: unknown; auth_time?: unknown 
 }
 
 /**
- * What the profile step learned, for the session hook later in the same
- * request. Set up per request by the auth route (src/app/api/auth/[...all]).
+ * What one step of a request learned, for a later one. Set up per request by
+ * the auth route (src/app/api/auth/[...all]).
  */
-type SsoRequest = { authenticatedAt?: Date };
+type SsoRequest = {
+  /** From the callback's `hooks.before`: who this browser is signed in as. */
+  signedInAs?: string;
+  /** From the profile step, for the session hook: when they authenticated. */
+  authenticatedAt?: Date;
+};
 const requestStore = new AsyncLocalStorage<SsoRequest>();
 export const withSsoRequest = <T>(fn: () => T): T => requestStore.run({}, fn);
 export const ssoRequest = () => requestStore.getStore();
+
+/** The account an identity at the provider opens, or null when it opens none. */
+async function identityOwner(issuer: string, sub: string): Promise<string | null> {
+  const account = await db.account.findFirst({
+    where: { providerId: OIDC_PROVIDER_ID, accountId: ssoAccountId(issuer, sub) },
+    select: { userId: true },
+  });
+  return account?.userId ?? null;
+}
 
 /** The claims of a JWT whose signature has already been verified. */
 function claimsOf(jwt: string): Record<string, unknown> | null {
@@ -231,7 +303,8 @@ type Tokens = { idToken?: string; accessToken?: string };
  * - **There has to be one.** Without it nothing about the sign-in was verified.
  * - **Its `iss` is the configured issuer**, not merely the one the discovery
  *   document named.
- * - **A re-authentication has a recent `auth_time`** (`authTimeVerdict`).
+ * - **A re-authentication has a recent `auth_time`**, or whatever the host has
+ *   said may stand in for one (`reauthVerdict`).
  * - **Userinfo, when the token carries no address, is about the same
  *   subject.** The plugin's own fallback merges whatever the userinfo endpoint
  *   says for the access token it was handed.
@@ -248,15 +321,31 @@ export async function ssoProfile(tokens: Tokens, cfg: OidcConfig, log: (message:
   const sub = claims.sub;
   if (typeof sub !== "string" || !sub) return refuse("the ID token names no subject");
 
+  // Only the server's half of the state: everything else in it may have come
+  // from the request that started the flow.
   const state = await getOAuthState();
-  const reauth = (state?.serverContext as Record<string, unknown> | undefined)?.[REAUTH_MARK] === true;
+  const asked = state?.serverContext as Record<string, unknown> | undefined;
+  const reauth = asked?.[REAUTH_MARK] === true;
+  const linking = state?.link !== undefined;
   if (reauth) {
-    const verdict = authTimeVerdict(claims, Date.now() / 1000);
-    if (verdict !== "fresh") {
+    const askedBy = asked?.[REAUTH_USER];
+    const verdict = reauthVerdict({
+      claims,
+      nowSeconds: Date.now() / 1000,
+      confirmsWithoutAuthTime: cfg.confirmsWithoutAuthTime,
+      linking,
+      askedBy: typeof askedBy === "string" ? askedBy : null,
+      signedInAs: ssoRequest()?.signedInAs ?? null,
+      identityOf: cfg.confirmsWithoutAuthTime ? await identityOwner(cfg.issuer, sub) : null,
+    });
+    if (verdict !== "ok") {
       return refuse(
-        verdict === "missing"
-          ? "a re-authentication came back with no auth_time"
-          : `a re-authentication came back with auth_time ${JSON.stringify(claims.auth_time)} and iat ${JSON.stringify(claims.iat)}, not a login just now`,
+        {
+          missing: "a re-authentication came back with no auth_time",
+          stale: `a re-authentication came back with auth_time ${JSON.stringify(claims.auth_time)} and iat ${JSON.stringify(claims.iat)}, not a login just now`,
+          not_asked: "a re-authentication came back to a browser not signed in as whoever asked for it",
+          other_person: "a re-authentication was answered by an identity that does not open the account that asked",
+        }[verdict],
       );
     }
   }
@@ -282,7 +371,13 @@ export async function ssoProfile(tokens: Tokens, cfg: OidcConfig, log: (message:
   }
 
   const store = ssoRequest();
-  if (store) store.authenticatedAt = ssoAuthenticatedAt(claims, Date.now());
+  if (store) {
+    // A confirmation that got this far is just now, whether the provider said
+    // so or the host lets the trip itself say it. Any other sign-in with no
+    // `auth_time` stays undatable, and so not fresh.
+    const undated = claims.auth_time === undefined;
+    store.authenticatedAt = reauth && undated ? new Date() : ssoAuthenticatedAt(claims, Date.now());
+  }
 
   return {
     ...profile,
