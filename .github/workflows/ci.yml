@@ -159,6 +159,15 @@ jobs:
         run: npm run verify:sso
       - name: Upload, board and story
         run: npm run verify:upload
+      # verify:upload runs the same script from the checkout. This is that it
+      # also starts in the image a deployment has, with the files it was given
+      # there, and finds what the app stored to be right. A dry run.
+      - name: Models can be measured again in the migrate image
+        run: |
+          docker compose --env-file .env.docker -f docker-compose.prod.yml \
+            -f docker-compose.build.yml -f docker-compose.test.yml \
+            run --rm migrate ./node_modules/.bin/tsx scripts/remeasure-volumes.ts | tee /tmp/remeasure.txt || true
+          grep -E ' 0 would change, [1-9][0-9]* already right' /tmp/remeasure.txt
       # The other way a model arrives. The test overlay switches importing on
       # and points it at stand-ins for the sites, so this run calls nobody —
       # and so the far end can be made to redirect, lie about a size, or hand

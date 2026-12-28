@@ -52,9 +52,10 @@ FROM node:22-alpine AS migrator
 WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache openssl libc6-compat
 
-# Exactly three packages, not the whole dependency tree: the seed imports
-# @prisma/client and nothing else, and installing the app's manifest here
-# would drag in Next and sharp just to apply a migration.
+# Exactly four packages, not the whole dependency tree: the seed imports
+# @prisma/client and nothing else, re-measuring the stored models adds fflate
+# to open a 3MF, and installing the app's manifest here would drag in Next and
+# sharp just to apply a migration.
 #
 # A generated manifest rather than `npm install <pkg>` in a bare directory,
 # because the root package.json's `overrides` have to come across. Without
@@ -70,6 +71,7 @@ RUN node -e "\
           prisma: p.devDependencies.prisma, \
           '@prisma/client': p.dependencies['@prisma/client'], \
           tsx: p.devDependencies.tsx, \
+          fflate: p.dependencies.fflate, \
         }, \
         overrides: p.overrides ?? {}, \
       }, null, 2)); \
@@ -78,6 +80,14 @@ RUN node -e "\
 
 COPY prisma ./prisma
 RUN npx prisma generate
+
+# scripts/remeasure-volumes.ts, run by hand after an upgrade that measures
+# models better. Here because this image has tsx, the database's address and the
+# models' directory already, and the app's has no tsx. Only the files it
+# reaches for; tsconfig.json is what "@/lib/…" is resolved by.
+COPY tsconfig.json ./
+COPY scripts/_env.ts scripts/remeasure-volumes.ts ./scripts/
+COPY src/lib/db.ts src/lib/models.ts src/lib/mesh-volume.ts src/lib/upload-limits.ts ./src/lib/
 
 # npm is not a runtime dependency here either, and the copy bundled in the
 # node base image carries CVEs of its own (sigstore 3.1.0, CVE-2026-48815 —

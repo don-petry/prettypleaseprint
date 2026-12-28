@@ -11,10 +11,12 @@ const roughly = (minutes: number) => Math.max(5, Math.round(minutes / 5) * 5);
  * Roughly how long a resin print takes and what it costs, on the ticket, for
  * the requester and the owner alike.
  *
- * Draws nothing when neither can be worked out, and only the one that can
- * otherwise. Worked out on every read, so a corrected setting applies to the
- * tickets already waiting. Each figure says what it assumes beside it, since
- * that is what decides whether to believe it.
+ * Draws nothing where the owner has set neither, and only the one that is set
+ * otherwise. A cost that cannot be worked out says why in its place, because a
+ * ticket with a time and no word on the cost reads as one that costs nothing.
+ * Worked out on every read, so a corrected setting applies to the tickets
+ * already waiting. Each figure says what it assumes beside it, since that is
+ * what decides whether to believe it.
  */
 export async function ResinEstimate({ story }: { story: Parameters<typeof resinEstimate>[0] }) {
   if (!story.resin) return null;
@@ -24,8 +26,9 @@ export async function ResinEstimate({ story }: { story: Parameters<typeof resinE
   const [t, locale] = await Promise.all([getTranslations("resin"), getLocale()]);
   const number = (n: number, maximumFractionDigits: number) =>
     new Intl.NumberFormat(locale, { maximumFractionDigits }).format(n);
+  const ml = (n: number) => number(n, n < 10 ? 1 : 0);
 
-  const { time, cost } = estimate;
+  const { time, cost, costRange, costUnknown } = estimate;
   let duration = "";
   if (time) {
     const total = roughly(time.minutes);
@@ -34,21 +37,26 @@ export async function ResinEstimate({ story }: { story: Parameters<typeof resinE
     duration = t(hours === 0 ? "minutes" : minutes === 0 ? "hours" : "hoursMinutes", { hours, minutes });
   }
   let amount = "";
-  if (cost) {
-    const money = new Intl.NumberFormat(locale, { style: "currency", currency: cost.currency });
+  const ends = cost ? { ...cost, min: cost, max: cost } : costRange;
+  if (ends) {
+    const money = new Intl.NumberFormat(locale, { style: "currency", currency: ends.currency });
     const smallest = 10 ** -(money.resolvedOptions().maximumFractionDigits ?? 2);
     // Never "0.00": that reads as free.
+    const from = money.format(Math.max(ends.min.amount, smallest));
+    const to = money.format(ends.max.amount);
     amount =
-      cost.amount < smallest
+      ends.max.amount < smallest
         ? t("lessThan", { amount: money.format(smallest) })
-        : t("about", { value: money.format(cost.amount) });
+        : from === to
+          ? t("about", { value: to })
+          : t("range", { from, to });
   }
 
   const basis = "m-0 mt-[4px] text-[13.5px] leading-[1.5] text-ink-2";
   return (
     <section
       aria-label={t("title")}
-      data-resin-estimate={[time && "time", cost && "cost"].filter(Boolean).join(" ")}
+      data-resin-estimate={[time && "time", cost && "cost", costRange && "cost-range", costUnknown && "no-cost"].filter(Boolean).join(" ")}
       className="mt-[17.6px] rounded-panel border-[3px] border-ink bg-cream-2 p-[17.6px]"
     >
       <div className="mb-[8.8px] font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-ink-3">{t("title")}</div>
@@ -73,11 +81,31 @@ export async function ResinEstimate({ story }: { story: Parameters<typeof resinE
             <p className={basis}>
               {t("costBasis", {
                 count: story.quantity,
-                ml: number(cost.resinMl, cost.resinMl < 10 ? 1 : 0),
+                ml: ml(cost.resinMl),
                 extra: number(cost.extraPercent, 1),
               })}{" "}
               {t("costLimits")}
             </p>
+          </div>
+        )}
+        {costRange && (
+          <div>
+            <Fact label={t("cost")}>{amount}</Fact>
+            <p className={basis}>
+              {t("costRangeBasis", {
+                count: story.quantity,
+                from: ml(costRange.min.resinMl),
+                to: ml(costRange.max.resinMl),
+                extra: number(costRange.extraPercent, 1),
+              })}{" "}
+              {t("costRangeWhy")} {t("costLimits")}
+            </p>
+          </div>
+        )}
+        {costUnknown && (
+          <div>
+            <Fact label={t("cost")}>{t("unknown")}</Fact>
+            <p className={basis}>{t(`costUnknown.${costUnknown}`)}</p>
           </div>
         )}
       </div>

@@ -6,7 +6,7 @@
 #
 # Its own overlay, and its own service, because neither existing image can do
 # this job. The runner carries only the Next standalone bundle — no scripts, no
-# tsx. The migrator deliberately installs "exactly three packages, not the whole
+# tsx. The migrator deliberately installs "exactly four packages, not the whole
 # dependency tree" and copies only prisma/, which is the right call for a thing
 # that applies migrations at every boot and the wrong shape for this. Teaching
 # either of them about the AWS SDK to run a migration once would be a permanent

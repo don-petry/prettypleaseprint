@@ -49,6 +49,7 @@
     "verify:helper": "tsx scripts/verify-helper.ts",
     "verify:api": "tsx scripts/verify-api.ts",
     "vendor:swagger": "tsx scripts/vendor-swagger.ts",
+    "remeasure:volumes": "tsx scripts/remeasure-volumes.ts",
     "migrate:storage": "tsx scripts/export-storage.ts",
     "contributors": "tsx scripts/update-contributors.ts",
     "verify:settings": "tsx scripts/verify-settings.ts"

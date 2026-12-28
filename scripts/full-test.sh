@@ -611,6 +611,13 @@ migrator_runs() {
     -c './node_modules/.bin/prisma --version >/dev/null && ./node_modules/.bin/tsx --version >/dev/null'
 }
 
+# A dry run, in the image a deployment runs it in. The suites leave tickets
+# whose files never existed, which it names and exits 1 for, so what is looked
+# at is that it got to its last line.
+remeasure_in_image() {
+  "${COMPOSE[@]}" run --rm migrate ./node_modules/.bin/tsx scripts/remeasure-volumes.ts 2>&1 | grep 'already right'
+}
+
 if [ "$healthy" -eq 1 ]; then
   if ! step stack-ownership owns_the_stack; then
     skip "suites (the app on :3000 is not the one this run raised)"
@@ -625,6 +632,7 @@ if [ "$healthy" -eq 1 ]; then
     step no-npm-in-images no_npm_in_images || true
     step messages-bundled messages_bundled || true
     step migrator-runs migrator_runs || true
+    step remeasure-in-image remeasure_in_image || true
   fi
 fi
 

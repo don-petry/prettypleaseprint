@@ -52,12 +52,21 @@ Notable changes. Every entry names a released version; deployments pin
   shows both to the requester and the owner, each saying what it assumes, and
   the API has them as `estimate`. The time comes from the model's height and is
   for one plate, however many copies. The cost comes from what the mesh
-  encloses, now measured on upload and in the API as `file.volumeMm3`; a model
-  that is open, made of overlapping parts or over two million triangles has no
-  volume and shows no cost. Other materials show nothing, for the reason they
-  never did, and with nothing set nothing changes. One additive migration; the
-  previous image runs on top of it. See
+  encloses, now measured on upload and in the API as `file.volumeMm3`. Other
+  materials show nothing, for the reason they never did, and with nothing set
+  nothing changes. One additive migration; the previous image runs on top of
+  it. See
   [Estimates for resin](docs/deployment.md#estimates-for-resin).
+- **A cost for more models, or the reason there is none.** One small part
+  overlapping another, or one edge shared by four triangles, used to leave a
+  resin ticket without a cost and without a word about it. Now parts that share
+  a little space get a figure, at most 2.6% out; parts that share more get a
+  range; and an open or otherwise unmeasurable model says what is wrong with it.
+  The API adds `file.volumeRangeMm3`, `file.volumeUnknown`,
+  `estimate.costRange` and `estimate.costUnknown`. One additive migration; the
+  previous image runs on top of it. **Tickets already there keep what they had
+  until you run one command**, a dry run unless told otherwise: see
+  [Measuring the models again](docs/deployment.md#measuring-the-models-again).
 - **A request can start from a Thingiverse link**, as it can from a Printables
   one: paste the address of a model's page, pick one of its `.stl` or `.3mf`
   files, and the server fetches it. Off until you add `thingiverse` to

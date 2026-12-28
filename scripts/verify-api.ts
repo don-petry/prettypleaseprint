@@ -323,17 +323,19 @@ async function main() {
   check("and the document describes it", Boolean(storySchema?.properties?.file?.properties?.sizeMm));
 
   type Estimated = {
-    file: { volumeMm3: number | null };
+    file: { volumeMm3: number | null; volumeRangeMm3: { min: number; max: number } | null; volumeUnknown: string | null };
     estimate: {
       time: { minutes: number; finishMinutes: number; layers: number } | null;
       cost: { amount: number; currency: string; resinMl: number; extraPercent: number } | null;
+      costRange: { currency: string; min: { amount: number }; max: { amount: number } } | null;
+      costUnknown: string | null;
     } | null;
   };
   const estimated = async () => (await client.json<Estimated>(`${APP}/api/stories/${mine.id}`)).body;
   const plain = await estimated();
   check("a ticket with no measured volume says so, and has no estimate", plain.file.volumeMm3 === null && plain.estimate === null,
         JSON.stringify(plain));
-  check("the document describes both", Boolean(storySchema?.properties?.file?.properties?.volumeMm3) &&
+  check("the document describes both", ["volumeMm3", "volumeRangeMm3", "volumeUnknown"].every((name) => storySchema?.properties?.file?.properties?.[name]) &&
         Boolean((storySchema?.properties as Record<string, unknown> | undefined)?.estimate));
   const pinned = await (await ruben.raw(`${APP}/admin/settings`)).text();
   if (/data-setting="resin(?:Timing|Cost)" data-locked="true"/.test(pinned)) {
@@ -353,6 +355,8 @@ async function main() {
             JSON.stringify(whole.estimate) === JSON.stringify({
               time: { minutes: 93, finishMinutes: 30, layers: 400 },
               cost: { amount: 0.672, currency: "EUR", resinMl: 19.2, extraPercent: 20 },
+              costRange: null,
+              costUnknown: null,
             }), JSON.stringify(whole.estimate));
       const inList = (await client.json<{ stories: (Estimated & { id: number })[] }>(`${APP}/api/stories`)).body.stories;
       check("in a list as well", inList.find((s) => s.id === mine.id)?.estimate?.time?.layers === 400);
@@ -360,9 +364,20 @@ async function main() {
       const half = await estimated();
       check("what cannot be worked out is null, not zero", half.estimate?.cost === null && half.estimate.time?.minutes === 93,
             JSON.stringify(half.estimate));
+      check("and says why", half.estimate?.costUnknown === "not_measured" && half.file.volumeUnknown === null);
+      await db.story.update({ where: { id: mine.id }, data: { volumeUnknown: "open" } });
+      const holed = await estimated();
+      check("for an open model too, on the file and the estimate",
+            holed.estimate?.costUnknown === "open" && holed.file.volumeUnknown === "open", JSON.stringify(holed));
+      await db.story.update({ where: { id: mine.id }, data: { volumeUnknown: null, volumeMinMm3: 8000, volumeMaxMm3: 10000 } });
+      const ranged = await estimated();
+      check("a range is one in both, and no figure in either",
+            ranged.file.volumeMm3 === null && JSON.stringify(ranged.file.volumeRangeMm3) === JSON.stringify({ min: 8000, max: 10000 }) &&
+            ranged.estimate?.cost === null && ranged.estimate.costRange?.min.amount === 0.672 && ranged.estimate.costRange.max.amount === 0.84,
+            JSON.stringify(ranged));
     } finally {
       await db.instanceSettings.deleteMany();
-      await db.story.update({ where: { id: mine.id }, data: { resin: false, quantity: 1 } });
+      await db.story.update({ where: { id: mine.id }, data: { resin: false, quantity: 1, volumeMinMm3: null, volumeMaxMm3: null } });
     }
   }
 

@@ -370,10 +370,14 @@ model Story {
   sizeX Float?
   sizeY Float?
   sizeZ Float?
-  /// What the mesh encloses, in cubic millimetres. Null when that is not known:
-  /// an open mesh, overlapping parts, one too large to check, or a ticket from
-  /// before this was measured. Never zero. See src/lib/mesh-volume.ts.
-  volumeMm3 Float?
+  /// What the mesh encloses, in cubic millimetres: a figure, or both ends of a
+  /// range where parts share space, or why neither is known (VOLUME_UNKNOWN in
+  /// src/lib/mesh-volume.ts). One of the three; none of them on a ticket from
+  /// before this was measured. Never zero.
+  volumeMm3     Float?
+  volumeMinMm3  Float?
+  volumeMaxMm3  Float?
+  volumeUnknown String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

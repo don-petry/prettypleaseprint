@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { VOLUME_UNKNOWN } from "@/lib/mesh-volume";
+
 /**
  * Roughly how long a resin print takes and what it costs.
  *
@@ -129,6 +131,18 @@ export type CostEstimate = {
   extraPercent: number;
 };
 
+/** The same at both ends, for a model whose volume is a range. */
+export type CostRange = {
+  currency: string;
+  extraPercent: number;
+  min: { amount: number; resinMl: number };
+  max: { amount: number; resinMl: number };
+};
+
+/** Why there is no cost: what the mesh says of itself, or that it was never asked. */
+export const COST_UNKNOWN = [...VOLUME_UNKNOWN, "not_measured"] as const;
+export type CostUnknown = (typeof COST_UNKNOWN)[number];
+
 /** The model as a solid; hollowing it in the slicer uses less. */
 export function estimateCost(volumeMm3: number | null, quantity: number, cost: ResinCost | null): CostEstimate | null {
   if (cost === null || volumeMm3 === null || !Number.isFinite(volumeMm3) || volumeMm3 <= 0) return null;
@@ -142,8 +156,34 @@ export function estimateCost(volumeMm3: number | null, quantity: number, cost: R
   };
 }
 
+/** What a ticket keeps of its model's volume; a figure, a range, a reason or nothing. */
+type StoredVolume = {
+  volumeMm3: number | null;
+  volumeMinMm3: number | null;
+  volumeMaxMm3: number | null;
+  volumeUnknown: string | null;
+};
+
+function estimateCostRange(story: StoredVolume, quantity: number, cost: ResinCost | null): CostRange | null {
+  const min = estimateCost(story.volumeMinMm3, quantity, cost);
+  const max = estimateCost(story.volumeMaxMm3, quantity, cost);
+  if (!min || !max) return null;
+  const end = ({ amount, resinMl }: CostEstimate) => ({ amount, resinMl });
+  return { currency: min.currency, extraPercent: min.extraPercent, min: end(min), max: end(max) };
+}
+
 export type ResinSettings = { timing: ResinTiming | null; cost: ResinCost | null };
-export type ResinEstimate = { time: TimeEstimate | null; cost: CostEstimate | null };
+/**
+ * Of `cost`, `costRange` and `costUnknown` one is set when the owner has given
+ * a price, and none otherwise. A range is not put in `cost`, where whoever
+ * reads only that would take one end of it for the answer.
+ */
+export type ResinEstimate = {
+  time: TimeEstimate | null;
+  cost: CostEstimate | null;
+  costRange: CostRange | null;
+  costUnknown: CostUnknown | null;
+};
 
 /** Once it is printed, or never will be, there is nothing left to estimate. */
 const SETTLED: readonly string[] = ["Delivery", "Done", "Declined"];
@@ -155,11 +195,16 @@ const SETTLED: readonly string[] = ["Delivery", "Done", "Declined"];
  * marks materials as resin; nothing is read into what a material is called.
  */
 export function resinEstimate(
-  story: { resin: boolean; status: string; quantity: number; sizeZ: number | null; volumeMm3: number | null },
+  story: { resin: boolean; status: string; quantity: number; sizeZ: number | null } & StoredVolume,
   settings: ResinSettings,
 ): ResinEstimate | null {
   if (!story.resin || SETTLED.includes(story.status)) return null;
   const time = estimateTime(story.sizeZ, settings.timing);
   const cost = estimateCost(story.volumeMm3, story.quantity, settings.cost);
-  return time || cost ? { time, cost } : null;
+  const costRange = cost ? null : estimateCostRange(story, story.quantity, settings.cost);
+  const costUnknown =
+    settings.cost === null || cost || costRange
+      ? null
+      : (COST_UNKNOWN.find((reason) => reason === story.volumeUnknown) ?? "not_measured");
+  return time || cost || costRange || costUnknown ? { time, cost, costRange, costUnknown } : null;
 }
