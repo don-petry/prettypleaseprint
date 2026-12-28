@@ -866,17 +866,22 @@ page (and needs the app restarted):
 IMPORT_SOURCES="printables"
 ```
 
+`thingiverse` is the other source, on its own or beside it
+(`"printables,thingiverse"`). It needs [a token](#a-token-for-thingiverse)
+first.
+
 The request form then offers *or paste a Printables link* under the dropzone.
 Someone pastes the address of a model's page, the app lists that model's
 `.stl` and `.3mf` files, they pick one, and the server fetches it — nobody
 downloads a model only to upload it again. From there it is an upload in every
 respect, and the ticket links back to the model's page.
 
-Four things to know before switching it on:
+Five things to know before switching it on:
 
 - **It needs outbound HTTPS** from the app container to `api.printables.com`
-  and `files.printables.com`, and nowhere else. On a host with no route out it
-  fails with a message saying Printables could not be reached; uploading is
+  and `files.printables.com`, or for Thingiverse to `api.thingiverse.com` and
+  `cdn.thingiverse.com`, and nowhere else. On a host with no route out it
+  fails with a message saying the site could not be reached; uploading is
   unaffected.
 - **It speaks an API Printables has not published.** There is no documented
   public one, so this uses the endpoint the Printables website itself uses,
@@ -885,8 +890,13 @@ Four things to know before switching it on:
   answers that the API may have changed and to upload the file instead — it
   does not half-work. Whether that use suits you under their terms is your
   call to make as the operator; this project has not been told either way.
+- **Thingiverse's is a published API, under terms you accept.** You accept them
+  when you register the app its token comes from, so read them there. It may
+  also limit how often you ask, or put a browser check in front of its answer.
+  This app says which and stops: it does not retry, and does not pretend to be
+  a browser.
 - **It is not bound by your proxy's upload limit.** The file comes *in* from
-  Printables rather than up through Cloudflare or Nginx, so the 100 MB edge cap
+  the site rather than up through Cloudflare or Nginx, so the 100 MB edge cap
   described below does not apply; the app's own 250 MB limit does.
 - **A misspelt value stops the app, on purpose.** `IMPORT_SOURCES="printable"`
   makes sign-in and the API answer 500 with a log line naming the variable,
@@ -894,8 +904,33 @@ Four things to know before switching it on:
   answering 200, so the deploy wizard will not roll this back for you — sign
   in once after changing it.
 
-Only Printables. MakerWorld and Thingiverse are not supported, and
+Only those two. MakerWorld is not supported, and
 [the architecture notes](architecture.md#importing-from-a-link) say why.
+
+#### A token for Thingiverse
+
+Sign in to Thingiverse and open <https://www.thingiverse.com/apps/create>.
+Choose **Web App**, give it a name and a description, and accept the API
+terms. The app's page then shows a Client ID, a Client Secret and an **App
+Token**. Only the App Token is needed, and the app does not have to be
+published. Put it in `.env.docker` and restart:
+
+```sh
+THINGIVERSE_TOKEN="<the App Token>"
+```
+
+Then name `thingiverse` in `IMPORT_SOURCES`, or tick it under **Settings**.
+
+- **Without a token it is an error, not "off".** `IMPORT_SOURCES` naming
+  `thingiverse` with no token, or with a space or line break in it, stops the
+  app the way a misspelt source does, with a log line that names the variable
+  and never its value. **Settings** does not let it be ticked. If it was ticked
+  there and the token is removed later, the app keeps running, and a
+  Thingiverse link answers that the token is missing.
+- **It is the instance's, not a person's.** It goes to `api.thingiverse.com` in
+  a header and nowhere else: not to the host the files come from, not to a
+  browser, not into the log. If Thingiverse stops accepting it, the requester
+  is told so and the log says `thingiverse answered 401`.
 
 What a signed-in person can make the server do with this is narrow by
 construction — they choose a model, never an address — and the

@@ -265,6 +265,14 @@ function theRule() {
   } catch (e) {
     typo = (e as Error).message;
   }
+  let untokened = "";
+  try {
+    resolveSettings(null, { IMPORT_SOURCES: "thingiverse" });
+  } catch (error) {
+    untokened = (error as Error).message;
+  }
+  check("and so does one naming a source whose token is not set beside it",
+        untokened.includes("IMPORT_SOURCES") && untokened.includes("THINGIVERSE_TOKEN"), untokened || "no error was thrown");
   check("a misspelt IMPORT_SOURCES still throws by name", typo.includes("IMPORT_SOURCES") && typo.includes("printable"),
         typo || "no error");
 
@@ -318,7 +326,7 @@ function theRule() {
   // A row is not only written by the form. What goes into a header is checked
   // again on the way out.
   const tampered = resolveSettings(
-    { passkeyRpName: "x\nY", importSources: ["printables", "thingiverse"], mailFromName: "Evil\r\nBcc: victim@example.org" },
+    { passkeyRpName: "x\nY", importSources: ["printables", "makerworld"], mailFromName: "Evil\r\nBcc: victim@example.org" },
     { MAIL_FROM: "a@b.example" },
   );
   check("a stored name with a line break is ignored, not sent",
@@ -583,7 +591,7 @@ async function main() {
           ((await row())?.importSources ?? []).length === 0 && (await changedRows()).length === auditBefore);
   } else {
     check("off by default", (await catalogSources(client))?.length === 0);
-    const unknown = await owner.save(page, { importSources: ["thingiverse"] });
+    const unknown = await owner.save(page, { importSources: ["makerworld"] });
     check("a source this app does not have is refused, in words about sources",
           landed(unknown).includes("result=invalid") && landed(unknown).includes("field=importSources"), landed(unknown));
     const refusedPage = await (await owner.go(`${APP}${landed(unknown)}`)).text();
@@ -599,13 +607,13 @@ async function main() {
 
     // A source a later version wrote, then rolled back: not in force here,
     // and dropped by the next save of the switch — on the trail, not silently.
-    await db.instanceSettings.update({ where: { id: "instance" }, data: { importSources: ["printables", "thingiverse"] } });
+    await db.instanceSettings.update({ where: { id: "instance" }, data: { importSources: ["printables", "makerworld"] } });
     page = await settingsPage(owner);
     await owner.save(page, {});
     const dropped = (await changedRows()).at(-1);
     check("saving the switch drops a source this version does not know, and says so",
           (await row())?.importSources.join() === "printables" &&
-          same(changesOf(dropped)?.importSources?.cleared, ["thingiverse"]), JSON.stringify(dropped?.detail));
+          same(changesOf(dropped)?.importSources?.cleared, ["makerworld"]), JSON.stringify(dropped?.detail));
 
     page = await settingsPage(owner);
     await owner.save(page, { importSources: [] });

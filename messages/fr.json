@@ -311,6 +311,7 @@
       "importSources": {
         "label": "Importer depuis un lien",
         "option": "Permettre de coller un lien {source} au lieu d’envoyer un fichier",
+        "noToken": "(son jeton doit d’abord être défini sur l’hôte)",
         "help": "Le serveur va alors chercher le modèle lui-même sur ce site, sur la foi de qui a collé le lien. Il lui faut un accès HTTPS sortant vers ce site. L’activer ou le désactiver est inscrit au journal."
       }
     },
@@ -323,6 +324,7 @@
       "locked": "{field} : fixé sur l’hôte, donc impossible à changer ici. Rien n’a été enregistré.",
       "invalid": "{field} : impossible de l’enregistrer ainsi. 64 caractères au plus, sur une seule ligne, sans \" < > \\ ni caractères de mise en forme invisibles. Rien n’a été enregistré.",
       "invalidSources": "Ce n’est pas un site depuis lequel l’application sait importer. Rien n’a été enregistré.",
+      "noToken": "Ce site demande un jeton d’accès, à définir sur l’hôte, avant de pouvoir être activé. Rien n’a été enregistré.",
       "invalidLocale": "Ce n’est pas une langue que l’application connaît. Rien n’a été enregistré.",
       "invalidVolume": "Ce n’est pas une taille d’imprimante : donnez la largeur, la profondeur et la hauteur en millimètres, chacune de 1 à {max}, ou laissez les trois champs vides. Rien n’a été enregistré.",
       "unknown": "Ce formulaire nommait un réglage que cette page n’a pas. Rien n’a été enregistré.",

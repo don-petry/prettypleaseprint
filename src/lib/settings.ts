@@ -224,7 +224,7 @@ export function resolveSettings(
   const importEnv = env.IMPORT_SOURCES;
   let importSources: Effective<ImportSource[]>;
   if (importEnv !== undefined) {
-    importSources = { value: enabledSources(importEnv), source: "env", envVar: "IMPORT_SOURCES" };
+    importSources = { value: enabledSources(importEnv, env), source: "env", envVar: "IMPORT_SOURCES" };
   } else {
     // A stored name this version does not know (one a later version wrote,
     // then rolled back) is ignored rather than refused: a rollback must not

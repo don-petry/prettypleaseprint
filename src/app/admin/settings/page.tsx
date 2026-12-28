@@ -7,7 +7,7 @@ import { requireAdmin } from "@/lib/authz";
 import { MAX_BUILD_MM } from "@/lib/build-volume";
 import { ipSource } from "@/lib/client-ip";
 import { mailStatus } from "@/lib/email";
-import { IMPORT_SOURCES, SOURCE_LABEL } from "@/lib/import-source";
+import { IMPORT_SOURCES, SOURCE_LABEL, credentialProblem } from "@/lib/import-source";
 import { sourceUrl } from "@/lib/runtime";
 import { SETTING_KEYS, effectiveSettings, lockedFields, parseMailFrom, type SettingKey } from "@/lib/settings";
 import { AppHeader } from "@/components/app-header";
@@ -17,7 +17,7 @@ import { saveSettingsAction, type SaveOutcome } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const OUTCOMES: readonly SaveOutcome[] = ["saved", "unchanged", "locked", "invalid", "unknown"];
+const OUTCOMES: readonly SaveOutcome[] = ["saved", "unchanged", "locked", "invalid", "noToken", "unknown"];
 
 /**
  * Settings — the few things about this instance the owner can change here
@@ -56,6 +56,8 @@ export default async function SettingsPage({
       ? t("result.invalidVolume", { max: MAX_BUILD_MM })
       : outcome === "locked" || outcome === "invalid"
       ? t(`result.${outcome}`, { field: fieldName ? t(`fields.${fieldName}.label`) : t("result.aField") })
+      : outcome === "noToken"
+      ? t("result.noToken")
       : outcome === "unknown"
         ? t("result.unknown")
         : null;
@@ -205,19 +207,26 @@ export default async function SettingsPage({
               <legend className="mb-[6px] block p-0 font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-ink-2">
                 {t("fields.importSources.label")}
               </legend>
-              {IMPORT_SOURCES.map((source) => (
-                <label key={source} className="flex items-center gap-[9px] text-[15px] font-bold text-ink">
-                  <input
-                    type="checkbox"
-                    name={locked.has("importSources") ? undefined : "importSources"}
-                    value={source}
-                    defaultChecked={settings.importSources.value.includes(source)}
-                    disabled={locked.has("importSources")}
-                    className="h-[18px] w-[18px] accent-cherry-dk"
-                  />
-                  {t("fields.importSources.option", { source: SOURCE_LABEL[source] })}
-                </label>
-              ))}
+              {IMPORT_SOURCES.map((source) => {
+                const on = settings.importSources.value.includes(source);
+                const noToken = credentialProblem(source) !== null;
+                return (
+                  <label key={source} className="flex items-center gap-[9px] text-[15px] font-bold text-ink">
+                    <input
+                      type="checkbox"
+                      name={locked.has("importSources") ? undefined : "importSources"}
+                      value={source}
+                      defaultChecked={on}
+                      // One that is on and has lost its token can still be
+                      // switched off here.
+                      disabled={locked.has("importSources") || (noToken && !on)}
+                      className="h-[18px] w-[18px] accent-cherry-dk"
+                    />
+                    {t("fields.importSources.option", { source: SOURCE_LABEL[source] })}
+                    {noToken && <span className="font-normal text-ink-2">{t("fields.importSources.noToken")}</span>}
+                  </label>
+                );
+              })}
               <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t("fields.importSources.help")}</p>
               {origin("importSources")}
             </fieldset>
