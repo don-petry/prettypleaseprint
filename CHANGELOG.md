@@ -20,6 +20,12 @@ Notable changes. Every entry names a released version; deployments pin
   to v0.5.0, make the other admins members again** — see
   [More than one admin](docs/deployment.md#more-than-one-admin).
 
+- **A reason when declining.** **Decline** now has an optional line for why,
+  up to 200 characters, and `POST /api/stories/{id}/decline` takes it as
+  `reason`. The requester reads it on the ticket, in the Activity panel and in
+  the email. Leaving it out, or sending no body, declines as before. One
+  migration adds a nullable column.
+
 ### Changed
 
 - **The print-request track is in the reader's language** (#103, #135). The

@@ -360,6 +360,52 @@ async function main() {
   check("Requested → Declined", declined.body.moved?.to === "Declined",
         JSON.stringify(declined.body).slice(0, 120));
 
+  type Declined = { error?: string; story?: { status: string; declineReason: string | null } };
+  const decline = (who: Client, id: number, body: unknown) =>
+    who.json<Declined>(`${APP}/api/stories/${id}/decline`, { method: "POST", body: JSON.stringify(body) });
+  const lastWord = async (storyId: number) =>
+    (await db.notification.findFirst({
+      where: { recipientId: ayla.id, storyId }, orderBy: { createdAt: "desc" },
+    }))?.text ?? "";
+  check("no body at all is a decline without a reason",
+        (await db.story.findUnique({ where: { id: fresh.id } }))?.declineReason === null &&
+        (await lastWord(fresh.id)).endsWith("declined “Bracket”."), await lastWord(fresh.id));
+
+  const tooTall = await makeStory(ayla.id, "Floor lamp");
+  const clientDecline = await decline(client, tooTall.id, { reason: "let me in" });
+  check("a client cannot decline, reason or not",
+        clientDecline.status === 403, `status ${clientDecline.status}`);
+  for (const [what, reason] of [["over 200 characters", "x".repeat(201)], ["that is not text", 42]] as const) {
+    const refused = await decline(ruben, tooTall.id, { reason });
+    check(`a reason ${what} is refused`, refused.status === 400, `status ${refused.status} ${refused.body.error}`);
+  }
+  // Declining is terminal, so a refused reason must not have declined it.
+  const untouched = await db.story.findUnique({ where: { id: tooTall.id } });
+  check("and none of those declined it or left a reason",
+        untouched?.status === "Requested" && untouched.declineReason === null, String(untouched?.status));
+
+  const longest = "Taller than the bed. ".padEnd(200, "x");
+  const explained = await decline(ruben, tooTall.id, { reason: `  ${longest}  ` });
+  check("one of exactly 200, once trimmed, is accepted and returned",
+        explained.status === 200 && explained.body.story?.status === "Declined" &&
+        explained.body.story.declineReason === longest, JSON.stringify(explained.body).slice(0, 160));
+  check("the reason is in the uploader's notification",
+        (await lastWord(tooTall.id)).includes(longest), await lastWord(tooTall.id));
+  const asRead = await client.json<{ declineReason?: string | null }>(`${APP}/api/stories/${tooTall.id}`);
+  check("and on the ticket when they read it",
+        asRead.body.declineReason === longest, JSON.stringify(asRead.body).slice(0, 160));
+
+  const blank = await makeStory(ayla.id, "Blank reason");
+  const blankly = await decline(ruben, blank.id, { reason: "   " });
+  check("a blank reason is no reason, not an error",
+        blankly.status === 200 && blankly.body.story?.declineReason === null, `status ${blankly.status}`);
+
+  const declineDoc = (doc.paths?.["/api/stories/{id}/decline"] as
+    { post?: { requestBody?: { required?: boolean } } } | undefined)?.post?.requestBody;
+  check("the document offers the body and does not require it",
+        declineDoc?.required === false && Boolean(doc.components?.schemas?.DeclineReason),
+        JSON.stringify(declineDoc));
+
   const toFlag = await makeStory(ayla.id, "Thin walls", "Accepted");
   const noReason = await ruben.json<{ error?: string }>(
     `${APP}/api/stories/${toFlag.id}/flag`, { method: "POST", body: JSON.stringify({}) });

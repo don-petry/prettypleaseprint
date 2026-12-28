@@ -336,6 +336,10 @@ model Story {
   flagged    Boolean @default(false)
   flagReason String?
 
+  /// Why the owner said no, if they said. Null on a decline without a reason
+  /// and on every ticket that was not declined.
+  declineReason String?
+
   // --- uploaded asset. Bytes live under MODELS_ROOT, never the web root. ---
   filename   String
   fileSize   Int

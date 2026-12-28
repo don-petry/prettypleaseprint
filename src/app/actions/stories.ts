@@ -81,7 +81,7 @@ export async function advanceStory(formData: FormData): Promise<void> {
 export async function declineStory(formData: FormData): Promise<void> {
   const admin = await requireAdmin();
   await run(formData, async (id) => {
-    const done = await decline(admin, id);
+    const done = await decline(admin, id, formData.get("reason"));
     return { toast: `Declined · ${done.uploaderName} notified` };
   });
 }

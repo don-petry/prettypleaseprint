@@ -278,9 +278,16 @@ export default async function StoryPage({
                 {t("whereItsAt")}
               </h2>
               {story.status === "Declined" ? (
-                <p className="m-0 rounded-card border-[3px] border-ink bg-cream-3 px-[17.6px] py-[13.2px] text-[15px] text-ink-2">
-                  {t("declinedAgo", { ago: relativeTime(story.updatedAt, voice) })}
-                </p>
+                <div className="rounded-card border-[3px] border-ink bg-cream-3 px-[17.6px] py-[13.2px] text-[15px] text-ink-2">
+                  <p className="m-0">
+                    {t("declinedAgo", { ago: relativeTime(story.updatedAt, voice) })}
+                  </p>
+                  {story.declineReason && (
+                    <p className="m-0 mt-[6.6px] break-words text-ink">
+                      {t("declinedReason", { reason: story.declineReason })}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <ol className="m-0 flex list-none flex-col p-0">
                   {FLOW.map((step, i) => {

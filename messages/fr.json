@@ -157,6 +157,7 @@
     "storyImported": "{actor} a importé « {title} ».",
     "storyMoved": "{status, select, Requested {{actor} a renvoyé « {title} » parmi les demandes.} Accepted {{actor} a accepté « {title} ».} Printing {{actor} a lancé l’impression de « {title} ».} Delivery {{actor} a terminé « {title} » : prêt à récupérer.} Done {{actor} a remis « {title} ».} Declined {{actor} a refusé « {title} ».} other {{actor} a passé « {title} » à l’étape {status}.}}",
     "storyDeclined": "{actor} a refusé « {title} ».",
+    "storyDeclinedReason": "{actor} a refusé « {title} » : {reason}",
     "storyFlagged": "{actor} a signalé un souci sur « {title} » : {reason}",
     "storyFlagCleared": "{actor} a levé le signalement sur « {title} ».",
     "storyWithdrawn": "{actor} a retiré {ref} — « {title} ».",
@@ -413,6 +414,7 @@
     "printSettings": "Réglages d’impression",
     "whereItsAt": "Où il en est",
     "declinedAgo": "Celui-ci a été refusé {ago}.",
+    "declinedReason": "Raison : {reason}",
     "step": {
       "now": "en cours",
       "cleared": "fait",
@@ -433,6 +435,8 @@
     "clearFlag": "Lever le signalement",
     "decline": "Refuser",
     "declineConfirm": "Refuser ce ticket ? C’est définitif.",
+    "declineReason": "Pourquoi vous le refusez (facultatif)",
+    "declinePlaceholder": "pourquoi ? (facultatif)",
     "declineYes": "Oui, refuser"
   },
   "conversation": {
