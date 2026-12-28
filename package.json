@@ -46,6 +46,7 @@
     "verify:benefits": "tsx scripts/verify-benefits.ts",
     "verify:catalog": "tsx scripts/verify-catalog.ts",
     "verify:library": "tsx scripts/verify-library.ts",
+    "verify:helper": "tsx scripts/verify-helper.ts",
     "verify:api": "tsx scripts/verify-api.ts",
     "vendor:swagger": "tsx scripts/vendor-swagger.ts",
     "migrate:storage": "tsx scripts/export-storage.ts",

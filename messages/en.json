@@ -157,6 +157,8 @@
     "storyUploaded": "{actor} uploaded “{title}”.",
     "storyImported": "{actor} imported “{title}”.",
     "storyFromLibrary": "{actor} asked for “{title}” from the library.",
+    "storyAddedFor": "“{title}” was added for {person} from the library.",
+    "storyOpenedForYou": "“{title}” was requested for you from the library.",
     "storyMoved": "{actor} moved “{title}” to {status, select, Requested {Requested} Accepted {Accepted} Printing {Printing} Done {Done} Delivery {Delivery} Declined {Declined} other {{status}}}.",
     "storyDeclined": "{actor} declined “{title}”.",
     "storyDeclinedReason": "{actor} declined “{title}”: {reason}",

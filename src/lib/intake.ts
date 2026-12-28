@@ -1,8 +1,8 @@
 import "server-only";
 
 import { db } from "@/lib/db";
-import { notifyAdmins, storyRef } from "@/lib/authz";
-import type { Actor } from "@/lib/scope";
+import { notify, notifyAdmins, storyRef } from "@/lib/authz";
+import type { Actor, RequestToken } from "@/lib/scope";
 import { record } from "@/lib/audit";
 import { WishSchema, type Wish } from "@/lib/catalog";
 import { sizeColumns } from "@/lib/build-volume";
@@ -86,14 +86,20 @@ let storageReady: Promise<void> | null = null;
  *
  * `rawName` is whatever the door was given — a browser's filename or the one a
  * model site lists — and is cleaned here, so neither door can forget to.
+ *
+ * `owner` is whose ticket it is. `by` is who is doing this, which is the same
+ * person except when the request token opens one for somebody: then the ticket
+ * is theirs, and the trail and the notifications do not say they did it.
  */
 export async function openRequest(
-  actor: Actor,
+  owner: Actor,
   { wish, selection }: CheckedWish,
   rawName: string,
   bytes: Uint8Array,
   origin?: Origin,
+  by: Actor | RequestToken = owner,
 ) {
+  const onBehalf = by.id === owner.id ? {} : { for: owner.email, forName: owner.name };
   const filename = safeFilename(rawName);
 
   // Authoritative check. Whatever the browser allowed through, and whatever a
@@ -105,12 +111,13 @@ export async function openRequest(
     // rejections from one account are worth being able to see.
     await record({
       action: "upload.rejected",
-      actor,
+      actor: by,
       subject: filename,
       detail: {
         reason: inspection.reason,
         bytes: bytes.length,
         ...originDetail(origin),
+        ...onBehalf,
       },
     });
     throw problem(422, REJECTION_COPY[inspection.reason]);
@@ -136,7 +143,7 @@ export async function openRequest(
     story = await db.story.create({
       data: {
         title,
-        uploaderId: actor.id,
+        uploaderId: owner.id,
         status: "Requested",
         quantity: wish.quantity,
         priority: wish.priority,
@@ -167,21 +174,32 @@ export async function openRequest(
 
   // "every upload notifies the admin" — every admin, since #129. An admin's
   // own upload is in their Activity too, as it always was.
-  await notifyAdmins(
-    {
-      actorId: actor.id,
+  if (by.role === "token") {
+    const message = { key: "storyAddedFor", values: { person: owner.name, title } } as const;
+    await notifyAdmins({ actorId: by.id, storyId: story.id, message }, { skipActor: false, except: owner.id });
+    await notify({
+      recipientId: owner.id,
+      actorId: by.id,
       storyId: story.id,
-      message: {
-        key: !origin ? "storyUploaded" : "libraryId" in origin ? "storyFromLibrary" : "storyImported",
-        values: { actor: actor.name, title },
+      message: { key: "storyOpenedForYou", values: { title } },
+    });
+  } else {
+    await notifyAdmins(
+      {
+        actorId: by.id,
+        storyId: story.id,
+        message: {
+          key: !origin ? "storyUploaded" : "libraryId" in origin ? "storyFromLibrary" : "storyImported",
+          values: { actor: by.name, title },
+        },
       },
-    },
-    { skipActor: false },
-  );
+      { skipActor: false },
+    );
+  }
 
   await record({
     action: "story.created",
-    actor,
+    actor: by,
     subject: storyRef(story.id),
     detail: {
       title,
@@ -193,6 +211,7 @@ export async function openRequest(
       material: wish.material,
       quantity: wish.quantity,
       ...originDetail(origin),
+      ...onBehalf,
     },
   });
 

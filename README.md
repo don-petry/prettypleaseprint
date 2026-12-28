@@ -221,6 +221,7 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
 | `RESIN_TIMING` | | How long resin takes, for a rough time on resin tickets: `layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30`, every figure needed. **No time is shown when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [Estimates for resin](docs/deployment.md#estimates-for-resin). |
 | `RESIN_COST` | | What resin costs, for a rough cost on the same tickets: `price=35 currency=EUR extraPercent=20`, the price being for a litre. Unset and locked as above. |
+| `REQUEST_TOKEN` | | Lets your own script add models to the library and open requests for people, at `/api/helper`, without being able to approve them. **Off when unset**; shorter than 32 characters stops the app. Secret. See [A token for your own script](docs/deployment.md#a-token-for-your-own-script). |
 | `SOURCE_URL` | | Where this instance's source lives, shown in the footer and on `/about`. **Change it if you modify the code** — see [Licence](#licence). Defaults to the upstream repository. |
 | `PPP_REGISTRY` / `PPP_TAG` | | Which published image to run. Pin `PPP_TAG` to a release (`v0.5.0`) or a commit SHA; either is also how you roll back. |
 | `CF_TUNNEL_TOKEN` | | Connector token for `docker-compose.tunnel.yml`, from Cloudflare Zero Trust. A credential: anything holding it can serve the hostnames routed to that tunnel. See [Deploying behind a Cloudflare Tunnel](docs/deployment.md#deploying-behind-a-cloudflare-tunnel). |
@@ -461,7 +462,7 @@ has no outbound internet, set `HIBP_DISABLED=true` — and only then.
 | **[Translation](docs/i18n.md)** | how the catalogue works, adding a key, what the browser is sent, and adding a language |
 | **[Security audit](docs/security-audit.md)** | the OWASP Top 10 assessment, findings, and residual risk accepted |
 | **[Security policy](SECURITY.md)** | how to report a vulnerability |
-| **[Contributing](CONTRIBUTING.md)** | the fourteen suites are the contract; what a good change looks like |
+| **[Contributing](CONTRIBUTING.md)** | the fifteen suites are the contract; what a good change looks like |
 | **[Changelog](CHANGELOG.md)** | what changed in each release |
 
 ## Security
@@ -492,9 +493,9 @@ something, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. The fourteen verification suites in
+Issues and pull requests are welcome. The fifteen verification suites in
 `scripts/` are the contract — `verify:models`, `verify:auth`, `verify:sso`, `verify:upload`,
-`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:settings`, `verify:api`,
+`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:helper`, `verify:settings`, `verify:api`,
 `verify:passkey` and `probe:security`. All but `verify:models` run in CI against the built
 container image rather than a dev server. If a change makes one fail, that is the
 change talking.

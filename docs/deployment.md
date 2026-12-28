@@ -937,6 +937,32 @@ construction — they choose a model, never an address — and the
 [security notes](security-audit.md#importing-from-a-link) set out what was
 checked and what is accepted.
 
+### A token for your own script
+
+Off by default. With it set, a script of yours can add models to the library
+and open print requests for people, without signing in and without being able
+to approve anything:
+
+```sh
+REQUEST_TOKEN="<openssl rand -hex 32>"
+```
+
+Restart the app, and the script sends it as `X-Request-Token` to the endpoints
+under `/api/helper`; [the API](api.md#the-request-token) lists them.
+
+- **Too short is an error, not "off".** Under 32 characters, or with a space or
+  line break in it, the app stops the way a misspelt `IMPORT_SOURCES` stops it:
+  sign-in and the API answer 500 with a log line naming the variable, never its
+  value, and `/api/health` keeps answering 200. Unset, or `""`, is off.
+- **What somebody holding it can do.** Read everybody's name, address and
+  requests, notes included, fill the library, and put requests in people's
+  names in the queue. Not approve one, and not sign in. Keep it like a password.
+- **Everything it writes is on the audit log** as `request token`, with who a
+  request was for. What it reads is not recorded, and neither is a wrong token.
+- **To revoke it**, change or remove the value and restart. Nothing else hangs
+  on it. It is not on the **Settings** page, so an admin's session is not enough
+  to read or change it.
+
 ### The owner's settings
 
 A few things are not worth an edit to `.env.docker` and a restart, so the

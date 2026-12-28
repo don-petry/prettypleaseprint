@@ -157,6 +157,8 @@
     "storyUploaded": "{actor} a envoyé « {title} ».",
     "storyImported": "{actor} a importé « {title} ».",
     "storyFromLibrary": "{actor} a demandé « {title} » depuis la bibliothèque.",
+    "storyAddedFor": "« {title} » a été ajouté pour {person} depuis la bibliothèque.",
+    "storyOpenedForYou": "« {title} » a été demandé pour vous depuis la bibliothèque.",
     "storyMoved": "{status, select, Requested {{actor} a renvoyé « {title} » parmi les demandes.} Accepted {{actor} a accepté « {title} ».} Printing {{actor} a lancé l’impression de « {title} ».} Delivery {{actor} a terminé « {title} » : prêt à récupérer.} Done {{actor} a remis « {title} ».} Declined {{actor} a refusé « {title} ».} other {{actor} a passé « {title} » à l’étape {status}.}}",
     "storyDeclined": "{actor} a refusé « {title} ».",
     "storyDeclinedReason": "{actor} a refusé « {title} » : {reason}",

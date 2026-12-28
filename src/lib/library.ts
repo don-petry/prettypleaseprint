@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
@@ -7,8 +8,8 @@ import { WishSchema } from "@/lib/catalog";
 import { db } from "@/lib/db";
 import { checkWish, openRequest } from "@/lib/intake";
 import { REJECTION_COPY, extensionOf, inspectModel } from "@/lib/models";
-import { storyRef, type Actor } from "@/lib/scope";
-import { MIME_FOR, deleteModel, putModel, readModel, storageKeyFor } from "@/lib/storage";
+import { storyRef, type Actor, type RequestToken } from "@/lib/scope";
+import { MIME_FOR, deleteModel, openModel, putModel, readModel, storageKeyFor } from "@/lib/storage";
 import { IdSchema, StoryProblem } from "@/lib/stories";
 import { BUSY_COPY, acquireSlot, releaseSlot } from "@/lib/upload-slots";
 
@@ -31,7 +32,14 @@ import { BUSY_COPY, acquireSlot, releaseSlot } from "@/lib/upload-slots";
  *      `checkWish` and `openRequest` with the bytes, not around them with a
  *      copied file, so a rule added to intake tomorrow holds here the same day
  *      and the ticket starts `Requested` like any other.
+ *
+ * The request token (`src/lib/request-token.ts`) may do three things here:
+ * read what a member can, add a file, and request an entry for somebody. Those
+ * are the functions that take a `RequestToken`; the others do not compile with
+ * one.
  */
+
+type Who = Actor | RequestToken;
 
 const problem = (status: number, message: string) => new StoryProblem(status, message);
 
@@ -68,8 +76,8 @@ const LIBRARY_FIELDS = {
 
 export type LibraryRow = Prisma.LibraryModelGetPayload<{ select: typeof LIBRARY_FIELDS }>;
 
-/** A retired entry is gone as far as a member can tell. */
-const libraryScope = (actor: Actor): Prisma.LibraryModelWhereInput =>
+/** A retired entry is gone as far as a member, or the request token, can tell. */
+const libraryScope = (actor: Who): Prisma.LibraryModelWhereInput =>
   actor.role === "admin" ? {} : { retiredAt: null };
 
 /** Checked before anything is read, so a refusal costs no bytes. */
@@ -119,7 +127,7 @@ export type LibraryQuery = {
 };
 
 /** Newest first. Every filter is ANDed onto the scope, so none can widen it. */
-export async function listLibrary(actor: Actor, query: LibraryQuery = {}) {
+export async function listLibrary(actor: Who, query: LibraryQuery = {}) {
   const limit = Math.min(Math.max(query.limit ?? LIBRARY_LIMIT_DEFAULT, 1), LIBRARY_LIMIT_MAX);
   // Prisma hands `contains` to LIKE as it is, where % and _ match anything.
   const q = query.q?.trim().replace(/[\\%_]/g, "\\$&");
@@ -144,7 +152,7 @@ export async function listLibrary(actor: Actor, query: LibraryQuery = {}) {
 }
 
 /** One entry this actor may see, or null. */
-export function findLibraryEntry(actor: Actor, id: number): Promise<LibraryRow | null> {
+export function findLibraryEntry(actor: Who, id: number): Promise<LibraryRow | null> {
   return db.libraryModel.findFirst({
     where: { AND: [{ id }, libraryScope(actor)] },
     select: LIBRARY_FIELDS,
@@ -152,20 +160,37 @@ export function findLibraryEntry(actor: Actor, id: number): Promise<LibraryRow |
 }
 
 /** As `findLibraryEntry`, but refuses instead of returning null. */
-export async function getLibraryEntry(actor: Actor, id: number): Promise<LibraryRow> {
+export async function getLibraryEntry(actor: Who, id: number): Promise<LibraryRow> {
   const entry = await findLibraryEntry(actor, id);
   if (!entry) throw problem(404, "That model is not in the library.");
   return entry;
 }
 
 /** What the download route needs, and the only read that hands out the key. */
-export async function libraryFile(actor: Actor, id: number) {
+export async function libraryFile(actor: Who, id: number) {
   const entry = await db.libraryModel.findFirst({
     where: { AND: [{ id }, libraryScope(actor)] },
     select: { filename: true, mimeType: true, storageKey: true },
   });
   if (!entry) throw problem(404, "That model is not in the library.");
   return entry;
+}
+
+/**
+ * SHA-256 of the file as it is on the disk now, in hex, so that whoever added
+ * it can tell that what is kept is what they sent. Streamed: it needs no
+ * upload slot, because it never holds the file.
+ */
+export async function libraryDigest(actor: Who, id: number): Promise<string> {
+  const { storageKey } = await libraryFile(actor, id);
+  const file = await openModel(storageKey);
+  if (!file) {
+    console.error("[library] an entry names a file that is not on disk", storageKey);
+    throw problem(502, "The model’s file could not be read.");
+  }
+  const hash = createHash("sha256");
+  for await (const chunk of file.stream) hash.update(chunk as Buffer);
+  return hash.digest("hex");
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +214,7 @@ function filenameFor(title: string, extension: string): string {
 }
 
 async function addEntry(
-  actor: Actor,
+  actor: Who,
   fields: EntryFields,
   rawName: string,
   bytes: Uint8Array,
@@ -252,12 +277,12 @@ async function addEntry(
  * to take one before reading the body.
  */
 export async function addUploadToLibrary(
-  actor: Actor,
+  actor: Who,
   raw: Record<string, unknown>,
   rawName: string,
   bytes: Uint8Array,
 ): Promise<LibraryRow> {
-  assertRunsLibrary(actor);
+  if (actor.role !== "token") assertRunsLibrary(actor);
   return addEntry(actor, entryFields(raw), rawName, bytes);
 }
 
@@ -346,8 +371,15 @@ export async function setLibraryRetired(actor: Actor, id: number, retired: boole
  * admin too. It is a 409 and not the 404 a read gives: the one person who
  * meets it had the form open when the entry was retired, and "not in the
  * library any more" is what happened.
+ *
+ * The ticket is `owner`'s. `by` is who asked, when that is not them.
  */
-export async function requestFromLibrary(actor: Actor, id: number, body: Record<string, unknown>) {
+export async function requestFromLibrary(
+  owner: Actor,
+  id: number,
+  body: Record<string, unknown>,
+  by: Who = owner,
+) {
   const entry = await db.libraryModel.findUnique({
     where: { id },
     select: { id: true, title: true, filename: true, sourceUrl: true, storageKey: true, retiredAt: true },
@@ -375,6 +407,6 @@ export async function requestFromLibrary(actor: Actor, id: number, body: Record<
       console.error("[library] an entry names a file that is not on disk", entry.storageKey);
       throw problem(502, "The model’s file could not be read.");
     }
-    return openRequest(actor, checked, entry.filename, bytes, { libraryId: entry.id });
+    return openRequest(owner, checked, entry.filename, bytes, { libraryId: entry.id }, by);
   });
 }

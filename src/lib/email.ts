@@ -326,6 +326,8 @@ export const NOTIFICATION_VALUES = {
   storyUploaded: ["actor", "title"],
   storyImported: ["actor", "title"],
   storyFromLibrary: ["actor", "title"],
+  storyAddedFor: ["person", "title"],
+  storyOpenedForYou: ["title"],
   storyMoved: ["actor", "title", "status"],
   storyDeclined: ["actor", "title"],
   storyDeclinedReason: ["actor", "title", "reason"],

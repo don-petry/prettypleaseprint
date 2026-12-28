@@ -68,6 +68,14 @@ Notable changes. Every entry names a released version; deployments pin
   Thingiverse's API and nowhere else. No migration. Before rolling back, take
   `thingiverse` out of `IMPORT_SOURCES`: v0.5.0 does not know the name and
   would not start serving with it there.
+- **A token for the owner's own script.** Set `REQUEST_TOKEN`, 32 characters or
+  more, and a script can add models to the library and open requests for people
+  at `/api/helper`, without signing in as anybody. What it opens waits in
+  `Requested` like any other, and it has no way to approve, change or withdraw
+  one. The audit log says `request token` and who a request was for, the admins
+  are told it was added for that person, and the person is told too. Off unless
+  set; a shorter one stops the app with a log line that says so. No migration.
+  See [A token for your own script](docs/deployment.md#a-token-for-your-own-script).
 
 ### Changed
 

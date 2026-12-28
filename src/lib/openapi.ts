@@ -9,6 +9,7 @@ import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
 import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
+import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
 /**
  * The OpenAPI document, assembled at request time.
@@ -346,6 +347,253 @@ const storyResponse = (description: string, extra: Record<string, unknown> = {})
   },
 });
 
+const json = (description: string, schema: Record<string, unknown>) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+
+/**
+ * The routes `REQUEST_TOKEN` opens. Described only where it is set: elsewhere
+ * they answer 404, and so should the document.
+ */
+function helperPaths() {
+  const page = (max: number, fallback: number) => [
+    { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: max, default: fallback } },
+    {
+      name: "before",
+      in: "query",
+      description: "The `nextCursor` from the previous page.",
+      schema: { type: "integer", minimum: 1 },
+    },
+  ];
+  const nextCursor = { type: ["integer", "null"], description: "Null on the last page." };
+  const person = {
+    type: "object",
+    properties: { id: { type: "string" }, name: { type: "string" }, email: { type: "string" } },
+  };
+  const request = {
+    allOf: [
+      { $ref: "#/components/schemas/Story" },
+      { type: "object", properties: { person: { ...person, description: "Whose it is." } } },
+    ],
+  };
+  const common = { tags: ["helper"], security: [{ requestToken: [] }] };
+  const errors = { "401": errorResponse("No request token, or the wrong one."), "500": COMMON_ERRORS["500"] };
+  const writeErrors = {
+    "403": errorResponse("A cross-origin request."),
+    "502": errorResponse("The file could not be read or written. Nothing was saved."),
+    "503": errorResponse("Too many models are being handled at once."),
+    ...errors,
+  };
+
+  return {
+    "/api/helper/people": {
+      get: {
+        ...common,
+        summary: "Who a request can be opened for",
+        description: "Everybody with an account, by name, except those whose access is suspended.",
+        responses: {
+          "200": json("The people.", { type: "object", properties: { people: { type: "array", items: person } } }),
+          ...errors,
+        },
+      },
+    },
+    "/api/helper/options": {
+      get: {
+        ...common,
+        summary: "What a request may ask for",
+        description:
+          "The materials and colours on offer, the tips on offer (any is " +
+          "accepted when there are none), what the printer can take in " +
+          "millimetres, and which resin estimates the owner has given the " +
+          "figures for.",
+        responses: {
+          "200": json("What is on offer now.", {
+            type: "object",
+            properties: {
+              materials: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    name: { type: "string" },
+                    resin: { type: "boolean" },
+                    colors: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          name: { type: "string" },
+                          hex: { type: "string" },
+                          style: { type: "string" },
+                          mode: { type: "string", enum: [...COLOR_MODES] },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              tips: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { label: { type: "string" }, preferred: { type: "boolean" } },
+                },
+              },
+              buildVolume: {
+                type: ["object", "null"],
+                properties: { width: { type: "number" }, depth: { type: "number" }, height: { type: "number" } },
+              },
+              resinEstimates: {
+                type: "object",
+                properties: { time: { type: "boolean" }, cost: { type: "boolean" } },
+              },
+            },
+          }),
+          ...errors,
+        },
+      },
+    },
+    "/api/helper/library": {
+      get: {
+        ...common,
+        summary: "Search the current library",
+        description: "As `GET /api/library`, without the retired entries.",
+        parameters: [
+          { name: "q", in: "query", description: "Part of the title, in any case.", schema: { type: "string", maxLength: 120 } },
+          ...page(LIBRARY_LIMIT_MAX, LIBRARY_LIMIT_DEFAULT),
+        ],
+        responses: {
+          "200": json("A page of the library.", {
+            type: "object",
+            properties: { models: { type: "array", items: { $ref: "#/components/schemas/LibraryModel" } }, nextCursor },
+          }),
+          "400": errorResponse("A filter did not parse."),
+          ...errors,
+        },
+      },
+      post: {
+        ...common,
+        summary: "Add a file to the library",
+        description: "As the multipart form of `POST /api/library`, held to the same rules.",
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                allOf: [
+                  { $ref: "#/components/schemas/LibraryEntry" },
+                  {
+                    type: "object",
+                    required: ["file"],
+                    properties: { file: { type: "string", format: "binary" } },
+                  },
+                ],
+              },
+              encoding: { file: { contentType: "application/octet-stream" } },
+            },
+          },
+        },
+        responses: {
+          "201": libraryResponse("Added."),
+          "400": errorResponse("Not multipart, no file, or a field did not parse."),
+          "413": errorResponse("Larger than the cap."),
+          "422": errorResponse("The bytes are not an acceptable model."),
+          ...writeErrors,
+        },
+      },
+    },
+    "/api/helper/library/{id}": {
+      get: {
+        ...common,
+        summary: "One current entry, with a digest of its file",
+        parameters: [libraryIdParam],
+        responses: {
+          "200": json("The entry.", {
+            allOf: [
+              { $ref: "#/components/schemas/LibraryModel" },
+              {
+                type: "object",
+                properties: { sha256: { type: "string", description: "Of the stored file, in lower-case hex." } },
+              },
+            ],
+          }),
+          "404": errorResponse("No such entry, or a retired one."),
+          "502": errorResponse("The file could not be read from disk."),
+          ...errors,
+        },
+      },
+    },
+    "/api/helper/requests": {
+      get: {
+        ...common,
+        summary: "One person's requests",
+        description: "Newest first, however each was opened.",
+        parameters: [
+          { name: "person", in: "query", required: true, description: "Their id.", schema: { type: "string" } },
+          ...page(LIST_LIMIT_MAX, LIST_LIMIT_DEFAULT),
+        ],
+        responses: {
+          "200": json("A page of their requests.", {
+            type: "object",
+            properties: { requests: { type: "array", items: request }, nextCursor },
+          }),
+          "400": errorResponse("No `person`, or a filter did not parse."),
+          "404": errorResponse("No such person, or their access is suspended."),
+          ...errors,
+        },
+      },
+      post: {
+        ...common,
+        summary: "Open a request for somebody",
+        description:
+          "`POST /api/library/{id}/request`, for the person named. The ticket " +
+          "is theirs and waits in `Requested` for an admin like any other. " +
+          "They are told, and so are the admins.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                allOf: [
+                  { $ref: "#/components/schemas/Wish" },
+                  {
+                    type: "object",
+                    required: ["personId", "libraryId"],
+                    properties: { personId: { type: "string" }, libraryId: { type: "integer", minimum: 1 } },
+                  },
+                ],
+              },
+              example: {
+                personId: "cm5x0…", libraryId: 7, material: "PETG", colorName: "Slate", quantity: 2, tip: "A beer",
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json("The new ticket.", { type: "object", properties: { request } }),
+          "400": errorResponse("A field did not parse, or is not on offer."),
+          "404": errorResponse("No such person or entry, or the person's access is suspended."),
+          "409": errorResponse("The entry has been retired."),
+          ...writeErrors,
+        },
+      },
+    },
+    "/api/helper/requests/{id}": {
+      get: {
+        ...common,
+        summary: "One request, and whose it is",
+        parameters: [storyIdParam],
+        responses: {
+          "200": json("The request.", request),
+          "404": errorResponse("No such request."),
+          ...errors,
+        },
+      },
+    },
+  };
+}
+
 /**
  * Better Auth's half, re-based.
  *
@@ -411,6 +659,7 @@ export async function buildOpenApiDocument() {
   const sessionCookie = `${secure ? "__Secure-" : ""}ppp.session_token`;
 
   const authHalf = await authPaths();
+  const helper = requestToken() !== null;
 
   return {
     openapi: "3.1.0",
@@ -446,6 +695,9 @@ export async function buildOpenApiDocument() {
       { name: "conversation", description: "The thread that lives on a ticket." },
       { name: "activity", description: "Your notifications." },
       { name: "files", description: "Uploading or importing a model, and fetching its bytes." },
+      ...(helper
+        ? [{ name: "helper", description: "For the owner's own script, with the request token. A session does nothing here." }]
+        : []),
       { name: "service", description: "Liveness, and this document." },
       ...authHalf.tags,
     ],
@@ -466,6 +718,16 @@ export async function buildOpenApiDocument() {
           description:
             "The session token from `set-auth-token` on any sign-in response.",
         },
+        ...(helper
+          ? {
+              requestToken: {
+                type: "apiKey",
+                in: "header",
+                name: REQUEST_TOKEN_HEADER,
+                description: "`REQUEST_TOKEN` from this deployment's environment. Works under `/api/helper` and nowhere else.",
+              },
+            }
+          : {}),
       },
       schemas: {
         Error: ERROR,
@@ -1529,6 +1791,7 @@ export async function buildOpenApiDocument() {
         },
       },
 
+      ...(helper ? helperPaths() : {}),
       ...authHalf.paths,
     },
   };

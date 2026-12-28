@@ -962,6 +962,35 @@ with the guard removed before the check was believed.
 - **DNS is trusted.** The allowlist is hostnames, not addresses. Someone who
   can answer DNS for `printables.com` on your network can already do worse.
 
+## The request token
+
+Added after the audit above: the first credential that is not a person's.
+`REQUEST_TOKEN` is off unless set, and lets a script of the owner's add to the
+library and open requests for people. Every row is asserted by
+`npm run verify:helper`.
+
+| The risk | What stops it |
+| --- | --- |
+| It becomes a way to be somebody | `currentUser()` does not know it exists. In its own header, as a bearer token or as a cookie it is `401` from every other endpoint, and no page opens. |
+| It approves what it asked for | There is no route for it to approve, move, decline, flag, withdraw, comment, retire, edit, invite or download. A request opens as `Requested` whatever the body says. |
+| It is guessed, or set to something guessable | Under 32 characters the app refuses to start serving, by name. It is compared as a digest in constant time. |
+| An instance that never asked for it has it | Unset, every route under `/api/helper` is `404`, before the header is looked at, and the OpenAPI document does not mention them. |
+| The trail blames a person for what a script did | The rows have no `actorId`, say `request token`, and name who the request was for. The person is told as well. |
+| A session does more there than elsewhere | A session is `401` under `/api/helper`, an admin's included. |
+| A page elsewhere drives it | The same Origin check as every other write, and a page would need the token. |
+
+**Accepted, and worth knowing:**
+
+- **It reads more than a member can.** Everybody's name, address and requests,
+  notes included. It has to name people and check its own work, and there is no
+  narrower token.
+- **Reading, and a wrong token, leave no row on the trail.** A row for each
+  wrong one would let anybody on the internet fill the trail. There is no rate
+  limit either; 32 random characters do not need one.
+- **It lasts until it is changed**, and there is one. Revoking it is an edit
+  and a restart.
+- **It can send people notifications**, and so mail, about models it added.
+
 ## Open items
 
 - **Nothing alerts automatically.** `/admin/audit` surfaces refusals but
@@ -1018,7 +1047,8 @@ with the guard removed before the check was believed.
   access and by a password reset, and since the session window came down to
   twenty idle minutes it also simply stops working shortly after the job that
   used it finishes. There is still no scoped or read-only variant, and adding
-  one would mean a credential store this app does not otherwise need.
+  one would mean a credential store this app does not otherwise need. The one
+  [request token](#the-request-token) is not a variant of it: it is nobody's.
   [`docs/api.md`](api.md) says to sign in fresh for a script rather than
   reusing the browser's token — which is now the only thing that works for
   anything long-running.
