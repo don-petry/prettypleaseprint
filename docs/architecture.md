@@ -247,7 +247,7 @@ the server or trust in an image a browser sends.
 ## Importing from a link
 
 Where a deployment switches it on, a request can start from a link to a model
-on Printables instead of from a file on the requester's disk. The server lists
+on Printables or Thingiverse instead of from a file on the requester's disk. The server lists
 the model's `.stl` and `.3mf` files, the requester picks one, and the server
 fetches it. [Deployment](deployment.md#importing-from-a-link) covers switching
 it on; this is how it is built.
@@ -289,10 +289,30 @@ before anything is fetched: a colour that is off the shelf should not cost a
 upload does (`src/lib/upload-slots.ts`), because it holds the same memory; two
 gates of two would have been a gate of four.
 
-**The browser never talks to Printables.** It posts the link to this app and
+**Thingiverse bends two of those rules, each as little as it can**
+(`src/lib/thingiverse.ts`). Its API is a REST one, so the id goes in a path:
+the digits that survived step 1, and nothing else. And it answers a download
+with a redirect to its file host, so that one call may be redirected, once, to
+`https://cdn.thingiverse.com`, compared as an origin before anything connects.
+The API's own `download_url` is not used; the address is built from the file's
+id. A redirect from anything else, or a second one, is an error as before.
+
+That API also needs a token, the operator's, in `THINGIVERSE_TOKEN`. One
+function sends it, as a header, to the API's origin only. `fetch` is never left
+to follow the redirect: the second request is built from nothing, so there is
+no header to strip. An error from the first is logged by name and cause rather
+than whole, and a token that could not be a header is refused before `fetch`
+can quote it back. Naming the source without a token stops the app. Ticked in
+**Settings** and then deprived of its token, it answers `501` instead, because
+the page that unticks it has to keep working.
+
+The client knows nothing of tickets or uploads, so that something other than an
+import — a search, say — can use it.
+
+**The browser never talks to either site.** It posts the link to this app and
 gets the listing back, which is why `connect-src 'self'` did not have to move.
 
-**It is off by default, and the API is not a published one.** Printables has no
+**It is off by default, and Printables' API is not a published one.** Printables has no
 documented public API; this speaks the GraphQL endpoint its own website uses.
 That is the honest weak point, and it is handled by failing in words: the
 answer is parsed against a schema, and a shape that does not match is a `502`
@@ -301,16 +321,15 @@ back to guessing. `Story.sourceUrl` records the model's page — rebuilt from
 the API's own id and slug, never copied from what was typed — and is checked
 again before it is rendered, because it becomes an `href`.
 
-Only Printables. MakerWorld answers a server's request for a model page with a
+Only those two. MakerWorld answers a server's request for a model page with a
 browser challenge, and by the account of the tools that do fetch from it, hands
-files only to a signed-in session. Thingiverse's API answers `401` without a
-token the operator would have to register for. The first is not something a
-server can do on a requester's behalf without pretending to be a browser; the
-second is a possible later source.
+files only to a signed-in session. That is not something a server can do on a
+requester's behalf without pretending to be a browser.
 
-`npm run verify:import` drives all of it against a stand-in
-(`scripts/stubs/printables-stub.mjs`), because most of the above is refusals
-and a refusal can only be tested against a far end willing to misbehave.
+`npm run verify:import` drives all of it against stand-ins
+(`scripts/stubs/printables-stub.mjs` and `thingiverse-stub.mjs`), because most
+of the above is refusals and a refusal can only be tested against a far end
+willing to misbehave.
 
 ## Single sign-on
 
@@ -664,8 +683,10 @@ src/lib/
   resin.ts               rough time and cost of a resin print — pure
   intake.ts              bytes into a ticket — shared by upload and import
   library.ts             the shared library: adding, retiring, requesting
-  import.ts              fetching a model from Printables, and what it refuses
+  import.ts              fetching a model from a link, and what it refuses
+  import-http.ts         what the clients for those sites share: limits, and failing in words
   import-source.ts       what counts as a link, and which sources are on
+  thingiverse.ts         the Thingiverse API: its token, and the one redirect allowed
   upload-slots.ts        how many models are held in memory at once
   upload-limits.ts       the three size limits, in one place
   storage.ts             model files on disk: atomic writes, generated keys
@@ -733,7 +754,7 @@ scripts/
   passwords-off-probe.ts verify:sso's child process: the server side with AUTH_METHODS=oidc
   verify-upload.ts       upload -> board -> ticket, and printing again
   verify-import.ts       a model from a link, and every way the far end can misbehave
-  stubs/                 stand-ins for Printables and for an OIDC provider
+  stubs/                 stand-ins for Printables, Thingiverse and an OIDC provider
   verify-queue.ts        the queue, the flow, priority, prints by person
   verify-frr.ts          the feature-request track, filed and triaged
   verify-benefits.ts     the owner-managed benefits catalogue

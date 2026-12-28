@@ -39,10 +39,11 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   rather than its filename, measured for its bounding box, stored on disk
   and never in the web root.
 - **Or paste a link instead** — where the printer owner has switched it on, a
-  request can start from a [Printables](https://www.printables.com) link: the
-  app lists the model's `.stl` and `.3mf` files, you pick one, and the server
-  fetches it. It is then held to exactly what an upload is, and the ticket
-  links back to the model's page. Off by default, because it makes the server
+  request can start from a [Printables](https://www.printables.com) or
+  [Thingiverse](https://www.thingiverse.com) link: the app lists
+  the model's `.stl` and `.3mf` files, you pick one, and the server fetches it.
+  It is then held to exactly what an upload is, and the ticket links back to
+  the model's page. Off by default, because it makes the server
   call somebody else's — see
   [Importing from a link](docs/deployment.md#importing-from-a-link).
 - **Or pick one from the library** — models an admin has already checked, with
@@ -215,7 +216,8 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `OIDC_NAME` | | What the button calls it: "Sign in with *the office login*". |
 | `OIDC_SIGNUP` | | `invite` (default — an invitation is still required) or `open` (anyone the provider signs in gets an account). |
 | `OIDC_PROMPT` | | `login` makes the provider ask for credentials every time. For shared machines. |
-| `IMPORT_SOURCES` | | `printables` lets a request start from a Printables link instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
+| `IMPORT_SOURCES` | | `printables`, `thingiverse` or both, comma-separated: lets a request start from a link to a model there instead of an upload. **Off when unset**, unless the owner switches it on under **Settings**; set here — even to `""`, which pins it off — it is locked there. Needs outbound HTTPS, and a misspelt value stops the app. See [Importing from a link](docs/deployment.md#importing-from-a-link). |
+| `THINGIVERSE_TOKEN` | | The App Token of your own Thingiverse app, which `thingiverse` above needs; naming it without one stops the app. Secret. See [A token for Thingiverse](docs/deployment.md#a-token-for-thingiverse). |
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
 | `RESIN_TIMING` | | How long resin takes, for a rough time on resin tickets: `layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30`, every figure needed. **No time is shown when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [Estimates for resin](docs/deployment.md#estimates-for-resin). |
 | `RESIN_COST` | | What resin costs, for a rough cost on the same tickets: `price=35 currency=EUR extraPercent=20`, the price being for a litre. Unset and locked as above. |

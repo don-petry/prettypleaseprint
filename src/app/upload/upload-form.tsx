@@ -22,7 +22,7 @@ import {
 
 /** One owner-managed tip option, passed from the server (see upload/page.tsx). */
 type Benefit = { label: string; preferred: boolean };
-import { SOURCE_LABEL, identifySource, type ImportSource } from "@/lib/import-source";
+import { SOURCE_EXAMPLE, SOURCE_LABEL, identifySource, type ImportSource } from "@/lib/import-source";
 import { Button, Label, Notice } from "@/components/ui";
 import { ColorSwatch } from "@/components/color-swatch";
 
@@ -541,7 +541,7 @@ export function UploadForm({
                 e.preventDefault();
                 void lookUp();
               }}
-              placeholder="https://www.printables.com/model/…"
+              placeholder={SOURCE_EXAMPLE[importSources[0]!]}
               className="min-w-[240px] flex-1 rounded-card border-[3px] border-ink bg-porcelain px-[15px] py-[12px] text-[16px] text-ink placeholder:text-ink-3"
             />
             <Button

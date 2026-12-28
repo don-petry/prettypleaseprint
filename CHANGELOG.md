@@ -58,6 +58,16 @@ Notable changes. Every entry names a released version; deployments pin
   never did, and with nothing set nothing changes. One additive migration; the
   previous image runs on top of it. See
   [Estimates for resin](docs/deployment.md#estimates-for-resin).
+- **A request can start from a Thingiverse link**, as it can from a Printables
+  one: paste the address of a model's page, pick one of its `.stl` or `.3mf`
+  files, and the server fetches it. Off until you add `thingiverse` to
+  `IMPORT_SOURCES` or tick it under **Settings**, and it needs a token of your
+  own in `THINGIVERSE_TOKEN` — see
+  [A token for Thingiverse](docs/deployment.md#a-token-for-thingiverse). Naming
+  it without one stops the app with a log line that says so. The token goes to
+  Thingiverse's API and nowhere else. No migration. Before rolling back, take
+  `thingiverse` out of `IMPORT_SOURCES`: v0.5.0 does not know the name and
+  would not start serving with it there.
 
 ### Changed
 

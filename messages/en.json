@@ -323,6 +323,7 @@
       "importSources": {
         "label": "Importing from a link",
         "option": "Let people paste a {source} link instead of uploading a file",
+        "noToken": "(needs its token set on the host first)",
         "help": "The server then fetches the model from that site itself, on the word of whoever pasted the link. It needs outbound HTTPS to it. Switching it on or off is on the audit trail."
       }
     },
@@ -345,6 +346,7 @@
       "locked": "{field} is set on the host, so it cannot be changed here. Nothing was saved.",
       "invalid": "{field} cannot be saved like that: use at most 64 characters, on one line, without \" < > \\ or invisible formatting characters. Nothing was saved.",
       "invalidSources": "That is not a site this app can import from. Nothing was saved.",
+      "noToken": "That site needs an access token, set on the host, before it can be switched on. Nothing was saved.",
       "invalidLocale": "That is not a language this app has. Nothing was saved.",
       "invalidVolume": "That is not a printer’s size: give the width, depth and height in millimetres, each from 1 to {max}, or leave all three empty. Nothing was saved.",
       "invalid_resinTiming": "Give every figure for how long resin takes, or none: layers of 0.005 to 1 mm, up to 600 seconds each, up to 200 bottom layers of up to 3600 seconds, and up to 1440 minutes to wash and cure. Nothing was saved.",

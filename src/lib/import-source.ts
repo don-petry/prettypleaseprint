@@ -8,12 +8,49 @@
  * rather than re-implementing them.
  */
 
-export const IMPORT_SOURCES = ["printables"] as const;
+export const IMPORT_SOURCES = ["printables", "thingiverse"] as const;
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
 
 export const SOURCE_LABEL: Record<ImportSource, string> = {
   printables: "Printables",
+  thingiverse: "Thingiverse",
 };
+
+/** What a link to a model on each looks like, for the box one is pasted into. */
+export const SOURCE_EXAMPLE: Record<ImportSource, string> = {
+  printables: "https://www.printables.com/model/…",
+  thingiverse: "https://www.thingiverse.com/thing:…",
+};
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * The variable holding a source's credential, for a source that has one.
+ *
+ * The name only. This module is shared with the browser; the value is read in
+ * `thingiverse.ts`, which is `server-only`.
+ */
+const SOURCE_CREDENTIAL: Partial<Record<ImportSource, string>> = {
+  thingiverse: "THINGIVERSE_TOKEN",
+};
+
+/**
+ * Why a source cannot be used for want of its credential, or null if it can.
+ *
+ * Never quotes the value, however wrong it is: this ends up in a log. A value
+ * with a space or a line break in it is caught here for the same reason —
+ * `fetch` would refuse it as a header, and its error message repeats it whole.
+ */
+export function credentialProblem(source: ImportSource, env: Env = process.env): string | null {
+  const name = SOURCE_CREDENTIAL[source];
+  if (!name) return null;
+  const value = env[name];
+  if (value === undefined || value.trim() === "") return `${SOURCE_LABEL[source]} needs ${name}, which is not set`;
+  if (!/^[\x21-\x7e]+$/.test(value)) {
+    return `${name} contains a space, a line break or another character no token has`;
+  }
+  return null;
+}
 
 /**
  * The sources this deployment has switched on. None, unless it says so.
@@ -25,13 +62,17 @@ export const SOURCE_LABEL: Record<ImportSource, string> = {
  *
  * A name that is not a source is an error rather than something to skip.
  * `IMPORT_SOURCES=printable` silently meaning "off" is the kind of quiet
- * fallback that costs an afternoon.
+ * fallback that costs an afternoon. So is naming a source whose credential is
+ * missing: it could only ever fail, one requester at a time.
  *
  * This reads the environment only. Whether the environment or the owner's
  * setting applies is `src/lib/settings.ts`'s to decide — ask it
  * (`importSources()`), not this, for what is switched on right now.
  */
-export function enabledSources(raw: string | undefined = process.env.IMPORT_SOURCES): ImportSource[] {
+export function enabledSources(
+  raw: string | undefined = process.env.IMPORT_SOURCES,
+  env: Env = process.env,
+): ImportSource[] {
   const names = (raw ?? "")
     .split(",")
     .map((name) => name.trim().toLowerCase())
@@ -43,7 +84,12 @@ export function enabledSources(raw: string | undefined = process.env.IMPORT_SOUR
         `which is not a source this app can import from. Known: ${IMPORT_SOURCES.join(", ")}.`,
     );
   }
-  return IMPORT_SOURCES.filter((source) => names.includes(source));
+  const enabled = IMPORT_SOURCES.filter((source) => names.includes(source));
+  for (const source of enabled) {
+    const missing = credentialProblem(source, env);
+    if (missing) throw new Error(`IMPORT_SOURCES names "${source}", but ${missing}.`);
+  }
+  return enabled;
 }
 
 /** The hosts a pasted link may name. Exact, never a suffix match. */
@@ -69,6 +115,10 @@ const PRINTABLES_PATH = /^\/(?:[a-z]{2}\/)?model\/(\d{1,12})(?:-[^/]*)?(?:\/.*)?
  * contain the right letters.
  */
 export function parsePrintablesUrl(raw: string): { modelId: string } | null {
+  return parseModelUrl(raw, PRINTABLES_HOSTS, PRINTABLES_PATH);
+}
+
+function parseModelUrl(raw: string, hosts: ReadonlySet<string>, path: RegExp): { modelId: string } | null {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -77,9 +127,23 @@ export function parsePrintablesUrl(raw: string): { modelId: string } | null {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.username || url.password || url.port) return null;
-  if (!PRINTABLES_HOSTS.has(url.hostname)) return null;
-  const match = PRINTABLES_PATH.exec(url.pathname);
+  if (!hosts.has(url.hostname)) return null;
+  const match = path.exec(url.pathname);
   return match ? { modelId: match[1]! } : null;
+}
+
+const THINGIVERSE_HOSTS = new Set(["www.thingiverse.com", "thingiverse.com"]);
+
+/**
+ * `/thing:763622`, optionally followed by a tab (`/files`, `/comments`). No
+ * leading zero: the API answers with the id as a number, which has none, and
+ * the answer is held to being about the id that was asked for.
+ */
+const THINGIVERSE_PATH = /^\/thing:([1-9]\d{0,11})(?:\/.*)?$/;
+
+/** The model a Thingiverse link points at, under the rules above. */
+export function parseThingiverseUrl(raw: string): { modelId: string } | null {
+  return parseModelUrl(raw, THINGIVERSE_HOSTS, THINGIVERSE_PATH);
 }
 
 /** Which source a link belongs to, among the ones given. */
@@ -90,6 +154,10 @@ export function identifySource(
   if (enabled.includes("printables")) {
     const parsed = parsePrintablesUrl(raw);
     if (parsed) return { source: "printables", modelId: parsed.modelId };
+  }
+  if (enabled.includes("thingiverse")) {
+    const parsed = parseThingiverseUrl(raw);
+    if (parsed) return { source: "thingiverse", modelId: parsed.modelId };
   }
   return null;
 }
@@ -110,7 +178,12 @@ export function trustedSourceLink(stored: string | null | undefined): { href: st
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.hostname !== "www.printables.com") return null;
-  if (!PRINTABLES_PATH.test(url.pathname)) return null;
-  return { href: url.toString(), label: SOURCE_LABEL.printables };
+  if (url.protocol !== "https:") return null;
+  if (url.hostname === "www.printables.com" && PRINTABLES_PATH.test(url.pathname)) {
+    return { href: url.toString(), label: SOURCE_LABEL.printables };
+  }
+  if (url.hostname === "www.thingiverse.com" && THINGIVERSE_PATH.test(url.pathname)) {
+    return { href: url.toString(), label: SOURCE_LABEL.thingiverse };
+  }
+  return null;
 }

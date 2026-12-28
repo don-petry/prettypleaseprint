@@ -934,6 +934,7 @@ with the guard removed before the check was believed.
 | A client names a file from a different model, or lies about its size | The listing is re-fetched server-side at import time. The client supplies two ids and nothing else is taken from it. |
 | A cross-site page drives it with a signed-in person's cookie | Both endpoints are `POST` and sit behind the same Origin check as every write — including the listing, which changes nothing but does make the server call out. |
 | The stored link becomes a `javascript:` URL on a ticket | `sourceUrl` is built from the API's id and slug, never from input, and is validated again on the way out. A hostile value written straight into the column renders as nothing. |
+| The Thingiverse token ends up somewhere other than Thingiverse's API | One function sends it, as a header, to the API's origin. The redirect to the file host is checked and then requested afresh, without it; a redirect carrying it back in its address is refused. The suite's stand-in looks for it in every request to the file host, and the suite in every answer to a browser, the trail and the app's log. |
 | Memory | An import takes one of the same two slots an upload does, and fills one pre-sized buffer rather than joining chunks. |
 
 **Accepted, and worth knowing:**
@@ -952,6 +953,12 @@ with the guard removed before the check was believed.
   environment, unreachable from any request, and should never be set in a
   deployment — but it is a knob that exists, and this is where that is written
   down.
+- **`IMPORT_THINGIVERSE_BASE` does the same, and is sent the token.** Same
+  reasoning, higher price: whoever sets it chooses who is given
+  `THINGIVERSE_TOKEN`. Somebody who can set it can already read the token.
+- **`cdn.thingiverse.com` is what was observed, not what was promised.** It is
+  the host downloads redirect to. If that changes, importing from Thingiverse
+  stops, and the log names the host it was sent to.
 - **DNS is trusted.** The allowlist is hostnames, not addresses. Someone who
   can answer DNS for `printables.com` on your network can already do worse.
 

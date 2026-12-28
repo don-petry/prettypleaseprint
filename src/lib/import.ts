@@ -2,14 +2,22 @@ import "server-only";
 import { z } from "zod";
 
 import {
+  API_TIMEOUT_MS,
+  DOWNLOAD_TIMEOUT_MS,
+  MAX_API_BYTES,
+  problem,
+  readCapped,
+  siteProblem,
+  userAgent,
+} from "@/lib/import-http";
+import {
   SOURCE_LABEL,
   identifySource,
   type ImportSource,
 } from "@/lib/import-source";
 import { importSources } from "@/lib/settings";
 import { extensionOf } from "@/lib/models";
-import { sourceUrl as appSourceUrl } from "@/lib/runtime";
-import { StoryProblem } from "@/lib/stories";
+import { downloadThingFile, getThing, getThingFiles } from "@/lib/thingiverse";
 import { ACCEPTED_EXTENSIONS, MAX_UPLOAD_BYTES, formatBytes } from "@/lib/upload-limits";
 
 /**
@@ -37,22 +45,16 @@ import { ACCEPTED_EXTENSIONS, MAX_UPLOAD_BYTES, formatBytes } from "@/lib/upload
  * file that arrives is then treated exactly as an upload is — `intake.ts`
  * inspects the bytes and does not care what the site said they were.
  *
+ * That is Printables, and this file. Thingiverse is held to the same rules in
+ * `thingiverse.ts`, which says where its API makes them look different: it
+ * needs a token, and it answers a download with a redirect.
+ *
  * **The API is not a published one.** Printables has no documented public API;
  * this speaks the GraphQL endpoint its own website uses, and it can change
  * without notice. When it does, every failure below says so in words and
  * points at the upload that always works. Nothing here falls back to guessing.
  */
 
-const problem = (status: number, message: string) => new StoryProblem(status, message);
-
-/** What to do instead, appended to every failure that is not the requester's. */
-const UPLOAD_INSTEAD = "Download the file and upload it here instead.";
-
-const API_TIMEOUT_MS = 15_000;
-/** Generous: 250 MB from a CDN over a home line is minutes, not seconds. */
-const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
-/** A listing is a few kilobytes. This is only so a wrong answer cannot be huge. */
-const MAX_API_BYTES = 2 * 1024 * 1024;
 const MAX_LISTED_FILES = 200;
 
 /**
@@ -81,9 +83,6 @@ function printables(): { api: string; fileOrigin: string } {
   };
 }
 
-/** Says who is calling, and where the source is. Not a browser, and not pretending. */
-const userAgent = () => `PrettyPleasePrint (+${appSourceUrl()})`;
-
 /**
  * The sources switched on, or a refusal that says importing is off.
  *
@@ -103,36 +102,7 @@ export async function importSourcesOrRefuse(): Promise<ImportSource[]> {
 // Talking to Printables
 // ---------------------------------------------------------------------------
 
-/** Read a body, giving up rather than buffering more than `limit` bytes. */
-async function readCapped(response: Response, limit: number): Promise<Uint8Array | null> {
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > limit) {
-    await response.body?.cancel().catch(() => {});
-    return null;
-  }
-  if (!response.body) return new Uint8Array(0);
-
-  // One buffer of the size allowed, filled in place. Collecting chunks and
-  // joining them afterwards would hold the model twice at the moment it is
-  // largest, and the slot gate is sized for holding it once.
-  const out = new Uint8Array(limit);
-  let length = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (length + value.byteLength > limit) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    out.set(value, length);
-    length += value.byteLength;
-  }
-  return out.subarray(0, length);
-}
-
-const unavailable = (what: string) =>
-  problem(502, `Printables ${what}. ${UPLOAD_INSTEAD}`);
+const unavailable = (what: string) => siteProblem("printables", what);
 
 async function graphql(query: string, variables: Record<string, string>): Promise<unknown> {
   let response: Response;
@@ -275,6 +245,28 @@ async function listPrintables(modelId: string): Promise<ImportListing> {
 }
 
 // ---------------------------------------------------------------------------
+// Thingiverse, in the same terms
+// ---------------------------------------------------------------------------
+
+async function listThingiverse(modelId: string): Promise<ImportListing> {
+  const thing = await getThing(modelId);
+  const files = await getThingFiles(modelId);
+  const printable = files.filter((file) => isPrintable(file.name));
+
+  return {
+    source: "thingiverse",
+    model: { id: thing.id, name: thing.name, url: thing.url, author: thing.creator, license: thing.license },
+    files: printable.slice(0, MAX_LISTED_FILES).map((file) => ({
+      id: file.id,
+      name: file.name,
+      size: file.size,
+      tooLarge: file.size > MAX_UPLOAD_BYTES,
+    })),
+    otherFiles: files.length - printable.length,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // The two operations
 // ---------------------------------------------------------------------------
 
@@ -291,7 +283,12 @@ export async function listImportable(rawUrl: unknown): Promise<ImportListing> {
   const enabled = await importSourcesOrRefuse();
   const found = typeof rawUrl === "string" ? identifySource(rawUrl, enabled) : null;
   if (!found) throw problem(422, NOT_A_LINK(enabled));
-  return listPrintables(found.modelId);
+  switch (found.source) {
+    case "printables":
+      return listPrintables(found.modelId);
+    case "thingiverse":
+      return listThingiverse(found.modelId);
+  }
 }
 
 /**
@@ -320,10 +317,18 @@ export async function fetchImportable(
     );
   }
 
+  const bytes =
+    listing.source === "thingiverse"
+      ? await downloadThingFile(file.id, file.size)
+      : await downloadPrintables(listing.model.id, file);
+  return { name: file.name, bytes, listing };
+}
+
+async function downloadPrintables(modelId: string, file: ImportableFile): Promise<Uint8Array> {
   const minted = LinkSchema.safeParse(
     await graphql(LINK_MUTATION, {
       id: file.id,
-      printId: listing.model.id,
+      printId: modelId,
       // The site files 3MFs under the same type as STLs. Verified against it.
       fileType: "stl",
       source: "model_detail",
@@ -375,6 +380,5 @@ export async function fetchImportable(
     throw unavailable("did not deliver the whole file");
   }
   if (!bytes) throw unavailable("sent more than the file it listed");
-
-  return { name: file.name, bytes, listing };
+  return bytes;
 }
