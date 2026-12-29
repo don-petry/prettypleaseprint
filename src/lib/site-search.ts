@@ -246,8 +246,8 @@ const SITES: Record<
           licenses: z.array(z.object({ type: z.string(), value: Mark })).nullish(),
         })
         .parse(model);
-      // `store` is how the site marks what it sells.
-      if (m.licenses?.some((l) => l.type === "store" && l.value)) return null;
+      // `store` is how the site marks what it sells. With no value, it still is.
+      if (m.licenses?.some((l) => l.type === "store" && (l.value === undefined || l.value))) return null;
       const image = m.images?.find((i) => i.is_primary === true) ?? m.images?.[0];
       return {
         id: String(m.id),

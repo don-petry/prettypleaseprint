@@ -119,6 +119,7 @@ const BEHAVIOUR = {
           images: [{ id: 1, thumbnail: { url: `${ORIGIN}/img/ok.png` } }],
           licenses: [{ type: "share" }],
         }),
+        object(22, "Store object", { licenses: [{ type: "store" }] }),
       ])),
   },
   // Every way one model among good ones can be wrong.

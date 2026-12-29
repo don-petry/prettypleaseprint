@@ -30,6 +30,7 @@ import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts"
 
 const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const STUB = process.env.SEARCH_STUB_URL ?? "http://localhost:4040";
+const IMPORT_STUB = process.env.THINGIVERSE_STUB_URL ?? "http://localhost:4030";
 const SECRETS = ["stand-in-for-an-app-token", "stand-in-for-a-cults-key", "stand-in-for-a-myminifactory-key"];
 /** The real executable, not a launcher; see `verify-passkey.ts`. */
 const CHROME =
@@ -252,11 +253,13 @@ async function main() {
   const sparse = cards((await aylaB.search("sparse box")).html);
   check("a model is shown though its site left out a field that only marks it",
         picture(sparse.get("Unrated thing")) !== null && picture(sparse.get("Unmarked object")) !== null, [...sparse.keys()].join(" | "));
+  check("but not one marked as in the store, whatever else is left out", !sparse.has("Store object"));
   await reset();
-  const cut = await aylaB.page(`/library/search?${new URLSearchParams({ q: `${RUN.padEnd(79, "a")}\u{1F4E6}` })}`);
+  const eighty = `${RUN.padEnd(79, "a")}\u{1F4E6}`;
+  const cut = await aylaB.page(`/library/search?${new URLSearchParams({ q: `${eighty}z` })}`);
+  const sentWords = (await seen()).flatMap((r) => /^\/thingiverse\/search\/([^?]+)/.exec(r.url)?.[1] ?? []).map(decodeURIComponent);
   check("cutting the words does not cut a character in half",
-        !cut.html.includes("data-failed") && (await seen()).filter((r) => r.url.startsWith("/thingiverse")).length === 1,
-        /data-failed="[^"]*"/.exec(cut.html)?.[0]);
+        !cut.html.includes("data-failed") && sentWords.join() === eighty, sentWords.join() || "not asked");
 
   // ------------------------------------------------------------------
   section("asking for one");
@@ -354,8 +357,9 @@ async function main() {
   try {
     const page = await chrome.newPage();
     const complaints: string[] = [];
-    const lookups: string[] = [];
-    page.on("request", (r) => { if (r.url().includes("/api/import")) lookups.push(`${r.method()} ${r.url()}`); });
+    // Counted where they arrive, so it does not matter which side asked.
+    const lookups = async () => ((await (await fetch(`${IMPORT_STUB}/_hits`)).json()) as { api: number }).api;
+    await fetch(`${IMPORT_STUB}/_reset`, { method: "POST" });
     page.on("console", (m) => { if (m.type() === "error") complaints.push(m.text()); });
     for (const [name, value] of aylaB.jar) await page.setCookie({ name, value, url: APP });
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
@@ -377,24 +381,30 @@ async function main() {
       await page.waitForFunction(
         () => (document.querySelector("#import-link") as HTMLInputElement | null)?.value.includes("thing:763622"), { timeout: 15_000 });
       await page.waitForNetworkIdle();
-      check(`${how} has the link in the box, and nothing was looked up`, lookups.length === 0, lookups.join());
+      check(`${how} has the link in the box, and nothing was looked up`, (await lookups()) === 0, `${await lookups()} requests`);
+    };
+    const boxInSight = async (screen: string) => {
+      const at = await page.$eval("#import-link", (i) => {
+        const { top, bottom } = i.getBoundingClientRect();
+        return { top, bottom, header: document.querySelector("header")!.getBoundingClientRect().bottom, screen: window.innerHeight };
+      });
+      check(`and the box is on the screen, on ${screen}`, at.top >= at.header && at.bottom <= at.screen, JSON.stringify(at));
     };
     await opensWithLink("the form Request opens");
-    const seenAt = await page.$eval("#import-link", (i) => {
-      const { top, bottom } = i.getBoundingClientRect();
-      return { top, bottom, header: document.querySelector("header")!.getBoundingClientRect().bottom, screen: window.innerHeight };
-    });
-    check("and the box is on the screen, on a phone too",
-          seenAt.top >= seenAt.header && seenAt.bottom <= seenAt.screen, JSON.stringify(seenAt));
-    // What a link on somebody else's page would do.
-    lookups.length = 0;
+    await boxInSight("a phone");
+    await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true });
+    await page.goto("about:blank");
     await page.goto(`${APP}${href}`, { waitUntil: "networkidle2" });
+    await boxInSight("a small one");
+    // What a link on somebody else's page would do.
+    await fetch(`${IMPORT_STUB}/_reset`, { method: "POST" });
+    await page.goto("about:blank");
+    await page.goto(`${APP}${href?.split("#")[0]}`, { waitUntil: "networkidle2" });
     await opensWithLink("the form opened by its address");
-    lookups.length = 0;
     await page.$$eval("form button", (all) => all.find((b) => b.textContent === "Find the files")?.click());
     await page.waitForFunction(() => document.body.textContent?.includes("box.stl"), { timeout: 15_000 });
     check("pressing the button lists the model's files",
-          lookups.length === 1 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat", lookups.join());
+          (await lookups()) > 0 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
 
     // Its file is not on the disk, so there is nothing to draw.
     await entry(`Undrawn thing ${RUN}`);
