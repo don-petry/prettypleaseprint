@@ -714,6 +714,26 @@
       "restore": "Le remettre",
       "restoreHint": "Celui-ci n’est plus sur l’étagère. Seules les personnes qui s’occupent de l’imprimante le voient."
     },
+    "versions": {
+      "heading": "Son fichier, et les précédents",
+      "number": "Version {version}",
+      "current": "utilisée en ce moment",
+      "first": "Telle qu’elle a été ajoutée",
+      "digest": "SHA-256 {digest}",
+      "hint": "Chaque fichier est gardé. En remettre un en fait la version la plus récente, et les tickets déjà ouverts gardent leur propre copie.",
+      "putBack": "Remettre celui-ci",
+      "unreadable": "Le fichier utilisé en ce moment n’a pas pu être lu : il ne peut pas être remplacé ici."
+    },
+    "replace": {
+      "file": "Un nouveau fichier, .stl ou .3mf",
+      "note": "Ce qui change, en une ligne",
+      "send": "Remplacer le fichier",
+      "sending": "Remplacement…",
+      "done": "La version {version} est utilisée maintenant",
+      "same": "C’est déjà son fichier",
+      "failed": "Ça n’est pas passé. Réessayez.",
+      "dropped": "La connexion a été coupée. Rechargez la page pour voir si le fichier a été remplacé."
+    },
     "newPage": {
       "kicker": "Garnir l’étagère",
       "title": "Ajouter un modèle",

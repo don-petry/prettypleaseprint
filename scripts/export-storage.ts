@@ -167,24 +167,36 @@ async function writeAtomically(finalPath: string, body: Readable): Promise<void>
   }
 }
 
-/** `ref` is what a person would call it: PPP-104, or library:7. */
+/** `ref` is what a person would call it: PPP-104, library:7, or library:7 v2. */
 type Row = { ref: string; storageKey: string; fileSize: number };
 
 /**
- * The library's files, which live beside the tickets'.
+ * The library's files, which live beside the tickets', and the ones they
+ * replaced.
  *
  * This runs before the upgrade's own migrations on the path the deployment
- * guide gives, so the table may not exist yet. That is an empty library. Any
+ * guide gives, so either table may not exist yet. That is an empty one. Any
  * other failure is not, and is thrown: skipping rows quietly is the one thing
  * this script must not do.
  */
-async function libraryRows(): Promise<Row[]> {
+const libraryRows = () => rowsIfThere(async () => {
+  const rows = await db.libraryModel.findMany({
+    select: { id: true, storageKey: true, fileSize: true },
+    orderBy: { id: "asc" },
+  });
+  return rows.map(({ id, ...file }) => ({ ref: `library:${id}`, ...file }));
+});
+const versionRows = () => rowsIfThere(async () => {
+  const rows = await db.libraryVersion.findMany({
+    select: { modelId: true, version: true, storageKey: true, fileSize: true },
+    orderBy: [{ modelId: "asc" }, { version: "asc" }],
+  });
+  return rows.map(({ modelId, version, ...file }) => ({ ref: `library:${modelId} v${version}`, ...file }));
+});
+
+async function rowsIfThere(read: () => Promise<Row[]>): Promise<Row[]> {
   try {
-    const rows = await db.libraryModel.findMany({
-      select: { id: true, storageKey: true, fileSize: true },
-      orderBy: { id: "asc" },
-    });
-    return rows.map(({ id, ...file }) => ({ ref: `library:${id}`, ...file }));
+    return await read();
   } catch (error) {
     if ((error as { code?: string }).code === "P2021") return [];
     throw error;
@@ -252,15 +264,18 @@ async function main() {
     orderBy: { id: "asc" },
   });
   const library = await libraryRows();
+  const versions = await versionRows();
   const rows: Row[] = [
     ...stories.map(({ id, ...file }) => ({ ref: `PPP-${100 + id}`, ...file })),
     ...library,
+    ...versions,
   ];
 
   console.info(`\n  source   s3://${BUCKET} at ${process.env.S3_ENDPOINT ?? "http://localhost:9000"}`);
   console.info(`  target   ${ROOT}`);
   console.info(`  stories  ${stories.length}`);
-  console.info(`  library  ${library.length}\n`);
+  console.info(`  library  ${library.length}`);
+  console.info(`  versions ${versions.length}\n`);
 
   let exported = 0;
   let skipped = 0;

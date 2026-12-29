@@ -8,7 +8,7 @@ import { storyRef, type Actor } from "@/lib/scope";
 import { resinEstimate, type ResinSettings } from "@/lib/resin";
 import { effectiveSettings, resinSettings } from "@/lib/settings";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
-import type { LibraryRow } from "@/lib/library";
+import type { LibraryEntryInFull, LibraryRow } from "@/lib/library";
 import { REQUEST_TOKEN_HEADER, isRequestToken, requestToken } from "@/lib/request-token";
 import { trustedSourceLink } from "@/lib/import-source";
 import type { Prisma } from "@prisma/client";
@@ -321,6 +321,21 @@ export function libraryResource(entry: LibraryRow, reader: Reader) {
     requestPage: `/library/${entry.id}/request`,
     createdAt: entry.createdAt.toISOString(),
     updatedAt: entry.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * The entry with its files, for an admin or the request token. `sha256` is of
+ * the current one as it is on the disk, and null if it cannot be read.
+ */
+export function libraryResourceInFull(entry: LibraryEntryInFull, reader: Reader) {
+  return {
+    ...libraryResource(entry, reader),
+    sha256: entry.sha256,
+    version: entry.version,
+    versions: entry.versions.map(({ version, createdAt, note, sha256 }) => ({
+      version, createdAt: createdAt.toISOString(), note, sha256,
+    })),
   };
 }
 

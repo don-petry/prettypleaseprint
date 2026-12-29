@@ -402,10 +402,11 @@ model Story {
 ///
 /// It owns its file: adding from a ticket copies the bytes, and so does
 /// requesting, so no two rows ever name the same one. Retiring sets
-/// `retiredAt` and keeps the file, so it can be undone.
+/// `retiredAt` and keeps the file, so it can be undone. Replacing the file
+/// moves the old one to a `LibraryVersion` and keeps it too.
 ///
-/// Who added it, and from which ticket, is on the audit trail and not here:
-/// every member reads these rows, and whose request it was is not theirs.
+/// Which person added it, and from which ticket, is on the audit trail and not
+/// here: every member reads these rows, and whose request it was is not theirs.
 model LibraryModel {
   id    Int    @id @default(autoincrement())
   title String
@@ -428,12 +429,46 @@ model LibraryModel {
   meshFlippedEdges Int?
   meshUnchecked    String?
 
+  /// Which file this is, counting from 1. The note and the date are null for
+  /// the file it was added with, whose date is `createdAt`.
+  version     Int              @default(1)
+  versionNote String?
+  versionAt   DateTime?
+  /// The files it had before this one.
+  versions    LibraryVersion[]
+
+  /// Added by the request token, which may change these and no others.
+  tokenAdded Boolean @default(false)
+
   retiredAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
   @@index([retiredAt, id])
   @@map("libraryModel")
+}
+
+/// A file a library entry had before its present one. It owns that file: putting
+/// it back copies the bytes, and nothing deletes one.
+///
+/// What was measured from the file is not here. It is measured again when the
+/// file is put back, which is the only time it would be read.
+model LibraryVersion {
+  id         Int          @id @default(autoincrement())
+  modelId    Int
+  model      LibraryModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  version    Int
+  /// What changed when it arrived, in one line. Null for version 1.
+  note       String?
+  /// Of the file as it was on the disk when it was replaced, in hex.
+  sha256     String
+  fileSize   Int
+  storageKey String       @unique
+  /// When this file became the current one, not when it stopped.
+  createdAt  DateTime
+
+  @@unique([modelId, version])
+  @@map("libraryVersion")
 }
 
 /// A material the printer owner can currently offer. Disabling an entry only

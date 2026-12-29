@@ -78,8 +78,10 @@ none of these.
 | `GET` | `/api/models/{id}` | The model's bytes. |
 | `GET` | `/api/library` | The shared library, newest first. `?q=` searches titles; `?retired=true` finds an admin the retired ones. |
 | `POST` | `/api/library` | Add a model: multipart with a file, or JSON with a `storyId` whose file to copy. *Admins.* |
-| `GET` | `/api/library/{id}` | One entry. An admin also gets `file.mesh`, as on a ticket: how many edges are open, shared by more than two triangles or flipped. |
+| `GET` | `/api/library/{id}` | One entry. An admin also gets `file.mesh`, as on a ticket: how many edges are open, shared by more than two triangles or flipped; and `sha256`, `version` and `versions`, as under [the request token](#replacing-a-file). |
 | `PATCH` | `/api/library/{id}` | Change what it says, or retire and restore it with `retired`. *Admins.* |
+| `PUT` | `/api/library/{id}/model` | [Replace its file](#replacing-a-file). *Admins.* |
+| `POST` | `/api/library/{id}/versions` | Put an earlier file back: `{ "version": 2 }`, and a `note` if you like. Makes a new version. *Admins.* |
 | `POST` | `/api/library/{id}/request` | Open a request for it: an upload's fields, without the file. |
 | `GET` | `/api/library/{id}/model` | The entry's bytes. |
 | `GET` | `/api/library/{id}/picture` | A still picture of it, as a PNG. `404` when it cannot be drawn. |
@@ -158,7 +160,8 @@ An entry that has been retired since answers `409`.
 
 For a script of the owner's that finds models and asks for prints on people's
 behalf. It is not a session and not an account: it can put a model in the
-library and a request in somebody's queue, and an admin still has to say yes.
+library, improve one it put there, and put a request in somebody's queue, and an
+admin still has to say yes.
 Off unless the instance sets `REQUEST_TOKEN` — see
 [A token for your own script](deployment.md#a-token-for-your-own-script).
 Without it, everything below is `404`.
@@ -172,7 +175,9 @@ inside.
 | `GET` | `/api/helper/people` | `{ people: [{ id, name, email }] }`: everybody whose access is not suspended. |
 | `GET` | `/api/helper/options` | `{ materials: [{ name, resin, colors: [{ name, hex, style, mode }] }], tips: [{ label, preferred }], buildVolume, resinEstimates: { time, cost } }`. `buildVolume` is `{ width, depth, height }` in millimetres, or null. With no tips on offer, any is accepted. |
 | `GET` | `/api/helper/library` | `{ models, nextCursor }`, as `/api/library`, current entries only. Takes `q`, `limit` and `before`. |
-| `GET` | `/api/helper/library/{id}` | One current entry, and the `sha256` of its file as it is stored now. |
+| `GET` | `/api/helper/library/{id}` | One current entry, the `sha256` of its file as it is stored now, its `version`, and `versions`: `[{ version, createdAt, note, sha256 }]`, newest first. `note` is null for version 1. |
+| `PATCH` | `/api/helper/library/{id}` | Change `title`, `designer`, `license` or `sourceUrl` of an entry the token added. One left out keeps its value; anything else in the body is `400`. `{ model }`, with the entry as `GET` gives it. |
+| `PUT` | `/api/helper/library/{id}/model` | [Replace the file](#replacing-a-file) of an entry the token added. `{ model }`, the same. |
 | `POST` | `/api/helper/library` | Add a file, with the multipart fields of `/api/library`: `file`, `title`, and optionally `designer`, `license`, `sourceUrl`. `201` with `{ model }`. |
 | `GET` | `/api/helper/requests?person={id}` | `{ requests, nextCursor }`: one person's tickets, newest first. Takes `limit` and `before`. |
 | `GET` | `/api/helper/requests/{id}` | One ticket. |
@@ -192,9 +197,34 @@ curl -s https://print.example/api/helper/requests \
 ```
 
 There is no endpoint here to approve, move, decline, flag, withdraw, comment,
-retire, edit, invite or download. The audit trail names the token, and who the
+retire, put an earlier file back, invite or download, and an entry somebody else
+added is `403`. The audit trail names the token, and who the
 request was for; the admins are told it was added for that person, and the
 person is told it was requested for them.
+
+### Replacing a file
+
+For a design that is being improved. The entry keeps its number and its links;
+the new file is inspected as an upload is, and the size, dimensions, surface and
+picture are taken from it. The old file is kept, and tickets already made from
+the entry keep their own copy. The request is the same at
+`/api/library/{id}/model` for an admin.
+
+```bash
+now=$(curl -s https://print.example/api/helper/library/7 \
+  -H "x-request-token: $REQUEST_TOKEN" | jq -r .sha256)
+curl -s -X PUT https://print.example/api/helper/library/7/model \
+  -H "x-request-token: $REQUEST_TOKEN" \
+  -F file=@clip-v2.stl -F expectedSha256="$now" -F note='Thicker hinge'
+```
+
+- **`expectedSha256` is the file you improved on**, as you read it before you
+  started. If the entry has another by then, the answer is `409`: read it again,
+  and see what changed before sending yours. Of two sent at the same moment, one
+  is `409`.
+- **`note` is one line** of at most 200 characters on what changed.
+- **The file it already has** is a `200` with the entry as it is. No version is
+  made and the note is not kept.
 
 ## Errors
 

@@ -122,7 +122,10 @@ export default async function LibraryPage({
                     className="flex flex-col rounded-panel border-[3px] border-ink bg-porcelain p-[13.2px] shadow-stamp"
                   >
                     <LibraryPreview
+                      // Another version may have a picture where this had none.
+                      key={entry.version}
                       id={entry.id}
+                      version={entry.version}
                       title={entry.title}
                       filename={entry.filename}
                       dims={entry.dims}

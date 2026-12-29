@@ -11,12 +11,14 @@ import { acquireSlot, releaseSlot } from "@/lib/upload-slots";
 /**
  * The library's pictures: when they are drawn, and where they are kept.
  *
- * A picture is made when a model is added, from the triangles that were read
- * to measure it. A model that has none, because it was added before there were
+ * A picture is made when a model is added, or replaces another, from the
+ * triangles that were read to measure it. A model that has none, because it was added before there were
  * pictures or because the app stopped halfway, gets one the first time
  * somebody's page asks. Either way it is kept beside the model under the
  * model's own key, so there is no column to migrate, nothing to run after an
- * upgrade, and deleting the one deletes the other (src/lib/storage.ts).
+ * upgrade, and deleting the one deletes the other (src/lib/storage.ts). An
+ * entry's new file has a new key, so it can never be shown with the picture of
+ * the old one.
  */
 
 /** Long enough for a slow disk not to be read a triangle at a time. */
@@ -38,7 +40,7 @@ const studio: Studio = (holder[KEY] ??= { drawing: new Map(), last: Promise.reso
 type Drawn = Uint8Array | "none" | "busy";
 
 /**
- * Draw a model that is being added. Never throws: a model with no picture is
+ * Draw a model that an entry has just been given. Never throws: a model with no picture is
  * still a model, and its card has the button it always had.
  */
 export async function drawAdded(storageKey: string, faces: () => Soup[] | null): Promise<void> {

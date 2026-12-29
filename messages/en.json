@@ -714,6 +714,26 @@
       "restore": "Put it back",
       "restoreHint": "This one is off the shelf. Only the people who run the printer can see it."
     },
+    "versions": {
+      "heading": "Its file, and the ones before",
+      "number": "Version {version}",
+      "current": "in use now",
+      "first": "As it was added",
+      "digest": "SHA-256 {digest}",
+      "hint": "Every file is kept. Putting one back makes it the newest version, and tickets already made keep their own copy.",
+      "putBack": "Put this one back",
+      "unreadable": "The file in use now could not be read, so it cannot be replaced here."
+    },
+    "replace": {
+      "file": "A new file, .stl or .3mf",
+      "note": "What changed, in one line",
+      "send": "Replace the file",
+      "sending": "Replacing it…",
+      "done": "Version {version} is in use now",
+      "same": "It has that file already",
+      "failed": "That did not go through. Try again.",
+      "dropped": "The connection dropped. Reload the page to see whether it was replaced."
+    },
     "newPage": {
       "kicker": "Stock the shelf",
       "title": "Add a model",

@@ -260,10 +260,39 @@ side can let go without asking the other:
 | --- | --- | --- |
 | a ticket is withdrawn | deleted | untouched |
 | an entry is retired, or put back | untouched | untouched |
+| an entry's file is replaced | untouched | kept, as an earlier version |
 
 Retiring sets a date rather than deleting, so it can be undone, and there is no
-delete. The cost is disk: a copy per ticket, and a retired model stays until
-somebody removes the row and its file by hand.
+delete. The cost is disk: a copy per ticket, every file an entry has had, and a
+retired model stays until somebody removes the row and its files by hand.
+Removing an entry's row takes its `libraryVersion` rows with it, so note their
+keys first.
+
+**A file is replaced, never changed.** The entry's row names the file it has now,
+with a version number and a note. The files it had before are in
+`libraryVersion`, each under its own key with its digest. Only those: an entry
+that was never replaced has no row there, so one added by an older image is
+version 1 without anything having to say so.
+
+- **Two people at once.** Whoever replaces a file names the one they mean by its
+  SHA-256. That is compared with the file on the disk, and then the update names
+  the key and version it was compared for. Postgres makes the second of two
+  updates wait for the first and look again, find no such row, and the caller is
+  told to read the entry again.
+- **All or nothing.** The new file is written first, under a key no row names.
+  The update, the row for the old file and the audit row are one transaction, and
+  if it fails the new file is removed.
+- **What is measured** comes from the new file: name, type, size, dimensions,
+  edges, picture. An earlier version keeps none of it and is measured again when
+  it is put back, so measuring better later needs no second pass over them.
+- **Putting one back** copies it into a new version. The list only grows, and no
+  two versions share a file.
+- **Pictures.** One is kept under its model's key, so a new file starts without
+  the old one's. The pages also put the version in the address of the picture and
+  the model: within one page a browser reuses an image it has already loaded
+  without asking.
+- **A retired entry** can be given a new file, by an admin, and stays retired.
+  Mending it is a reason to have taken it off.
 
 **Adding from a ticket takes the bytes and nothing else.** A title or a filename
 can name the person who asked, so the entry says only what the admin sent, its
@@ -638,12 +667,15 @@ Three decisions inside it that look odd on purpose:
   strip it, and it is what makes a column added tomorrow private by default.
 
 **One caller is not a person.** `REQUEST_TOKEN` lets the owner's script add to
-the library and open requests for people. It is a type of its own,
+the library, change what it added there and open requests for people. It is a type of its own,
 `RequestToken` in `src/lib/scope.ts`, not an `Actor` with a made-up id: a rule
 that takes an `Actor` does not compile with it, and the few that accept it say
 so. Opening a ticket takes both, whose it is and who is doing it, which are the
 same person everywhere else. There is no user row behind the token, so the
-trail has no `actorId` for it and says `request token` where an address goes.
+trail has no `actorId` for it and says `request token` where an address goes. An
+entry it added is marked `tokenAdded`, which is what lets it change that one and
+no other. Entries from before the mark were marked from the trail, and one the
+trail is not clear about is not marked.
 
 The document at `/api/openapi.json` is assembled per request from two halves:
 the app's own paths, written out, with request bodies converted from the same
@@ -813,10 +845,10 @@ src/lib/
   mesh-volume.ts         what a mesh encloses, or that it cannot be known — pure
   resin.ts               rough time and cost of a resin print — pure
   intake.ts              bytes into a ticket — shared by upload and import
-  library.ts             the shared library: adding, retiring, requesting
+  library.ts             the shared library: adding, replacing a file, retiring, requesting
   library-picture.ts     when a library model's picture is drawn, and where it is kept
   picture.ts             triangles into a PNG: the rasterizer — pure
-  library-upload.ts      a multipart request into a library entry, for both routes that take one
+  library-upload.ts      a multipart request with a model for the library: a new entry's, or an entry's new one
   request-token.ts       REQUEST_TOKEN: read, refused when too short, compared
   helper.ts              what the request token may ask for
   import.ts              fetching a model from a link, and what it refuses
@@ -876,7 +908,7 @@ src/app/api/
   stories/[id]/…         advance, decline, flag, comments, priority, requeue
   catalog/               what can be asked for right now
   models/[id]/           the model's bytes, scoped like the ticket
-  library/               list and add; [id]/ reads, edits, requests and serves one
+  library/               list and add; [id]/ reads, edits, requests and serves one, replaces its file and puts one back
   search/thumbnail/      a picture from a search result
   helper/                the request token's routes, and the only ones that take it
   notifications/         the Activity feed
@@ -901,9 +933,10 @@ scripts/
   verify-benefits.ts     the owner-managed benefits catalogue
   verify-catalog.ts      the owner-managed material/colour catalogue
   verify-library.ts      the shared library, and which copy of a file outlives what
+  _race.ts               two changes to one entry that are certain to overlap, for the two suites that need them
   picture-probe.ts       verify:library's child process: the queue for pictures
   verify-search.ts       searching other sites, and what they can get wrong
-  verify-helper.ts       the request token, and what it cannot do
+  verify-helper.ts       the request token, what it may change, and what it cannot do
   verify-api.ts          the JSON API, the document and the console
   verify-passkey.ts      WebAuthn in a real browser
   security-probe.ts      OWASP-mapped security probes

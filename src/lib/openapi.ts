@@ -9,7 +9,7 @@ import { COST_UNKNOWN } from "@/lib/resin";
 import { FLOW } from "@/lib/scope";
 import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
-import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema } from "@/lib/library";
+import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema, LibraryReplacementSchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
@@ -354,6 +354,40 @@ const LIBRARY_SCHEMA = {
   },
 } as const;
 
+const DIGEST = { type: "string", pattern: "^[0-9a-f]{64}$" } as const;
+
+/** What an admin and the request token read besides. */
+const LIBRARY_IN_FULL_SCHEMA = {
+  allOf: [
+    { $ref: "#/components/schemas/LibraryModel" },
+    {
+      type: "object",
+      required: ["sha256", "version", "versions"],
+      properties: {
+        sha256: {
+          ...DIGEST,
+          type: ["string", "null"],
+          description: "Of the current file as it is stored now, in lower-case hex. Null when it cannot be read.",
+        },
+        version: { type: "integer", minimum: 1, description: "Which file this is. A new entry is at 1." },
+        versions: {
+          type: "array",
+          description: "Every file the entry has had, newest first, the current one included.",
+          items: {
+            type: "object",
+            properties: {
+              version: { type: "integer", minimum: 1 },
+              createdAt: { type: "string", format: "date-time", description: "When it became the current one." },
+              note: { type: ["string", "null"], description: "What changed. Null for version 1." },
+              sha256: { ...DIGEST, type: ["string", "null"] },
+            },
+          },
+        },
+      },
+    },
+  ],
+} as const;
+
 const COMMENT_SCHEMA = {
   type: "object",
   properties: {
@@ -405,6 +439,14 @@ const libraryIdParam = {
   schema: { type: "integer", minimum: 1 },
 } as const;
 
+/** Each on its own optional: a change names only what it changes. */
+const libraryEntryProperties = {
+  title: { type: "string", minLength: 1, maxLength: 120 },
+  designer: { type: ["string", "null"], maxLength: 120 },
+  license: { type: ["string", "null"], maxLength: 120 },
+  sourceUrl: { type: ["string", "null"], format: "uri", maxLength: 2000 },
+} as const;
+
 const libraryResponse = (description: string) => ({
   description,
   content: {
@@ -413,6 +455,43 @@ const libraryResponse = (description: string) => ({
     },
   },
 });
+
+const libraryInFullResponse = (description: string) => ({
+  description,
+  content: {
+    "application/json": {
+      schema: { type: "object", properties: { model: { $ref: "#/components/schemas/LibraryModelInFull" } } },
+    },
+  },
+});
+
+/** Replacing an entry's file: the same request at two addresses. */
+const replaceRequest = {
+  required: true,
+  content: {
+    "multipart/form-data": {
+      schema: {
+        allOf: [
+          { $ref: "#/components/schemas/LibraryReplacement" },
+          {
+            type: "object",
+            required: ["file"],
+            properties: { file: { type: "string", format: "binary" } },
+          },
+        ],
+      },
+      encoding: { file: { contentType: "application/octet-stream" } },
+    },
+  },
+} as const;
+const REPLACING =
+  "The entry keeps its number and its links. The new file is inspected as an " +
+  "upload is, and its size, dimensions, surface and picture are taken from it. " +
+  "The old one is kept as an earlier version, and tickets already made from " +
+  "the entry keep their own copy.\n\n" +
+  "`expectedSha256` names the file you believe is current. If it is not, or " +
+  "somebody else replaces it first, the answer is `409` and nothing changes. " +
+  "Sending the file it already has changes nothing and makes no version.";
 
 const storyResponse = (description: string, extra: Record<string, unknown> = {}) => ({
   description,
@@ -588,18 +667,53 @@ function helperPaths() {
         summary: "One current entry, with a digest of its file",
         parameters: [libraryIdParam],
         responses: {
-          "200": json("The entry.", {
-            allOf: [
-              { $ref: "#/components/schemas/LibraryModel" },
-              {
-                type: "object",
-                properties: { sha256: { type: "string", description: "Of the stored file, in lower-case hex." } },
-              },
-            ],
-          }),
+          "200": json("The entry.", { $ref: "#/components/schemas/LibraryModelInFull" }),
           "404": errorResponse("No such entry, or a retired one."),
           "502": errorResponse("The file could not be read from disk."),
           ...errors,
+        },
+      },
+      patch: {
+        ...common,
+        summary: "Change what an entry the token added says",
+        description:
+          "A field left out keeps its value. Anything but these four, " +
+          "`retired` among them, is a `400`.",
+        parameters: [libraryIdParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { type: "object", additionalProperties: false, properties: libraryEntryProperties },
+              example: { license: "CC BY 4.0" },
+            },
+          },
+        },
+        responses: {
+          "200": libraryInFullResponse("The entry as it now stands."),
+          "400": errorResponse("A field did not parse, or is not one that can be changed here."),
+          "403": errorResponse("Somebody else added that entry."),
+          "404": errorResponse("No such entry, or a retired one."),
+          ...errors,
+        },
+      },
+    },
+    "/api/helper/library/{id}/model": {
+      put: {
+        ...common,
+        summary: "Replace the file of an entry the token added",
+        description: REPLACING,
+        parameters: [libraryIdParam],
+        requestBody: replaceRequest,
+        responses: {
+          "200": libraryInFullResponse("The entry as it now stands."),
+          "400": errorResponse("Not multipart, no file, or a field did not parse."),
+          "404": errorResponse("No such entry, or a retired one."),
+          "409": errorResponse("The current file is not the one named. Read the entry again."),
+          "413": errorResponse("Larger than the cap."),
+          "422": errorResponse("The bytes are not an acceptable model."),
+          ...writeErrors,
+          "403": errorResponse("Somebody else added that entry."),
         },
       },
     },
@@ -812,11 +926,13 @@ export async function buildOpenApiDocument() {
         Error: ERROR,
         Story: STORY_SCHEMA,
         LibraryModel: LIBRARY_SCHEMA,
+        LibraryModelInFull: LIBRARY_IN_FULL_SCHEMA,
         Comment: COMMENT_SCHEMA,
         Notification: NOTIFICATION_SCHEMA,
         // Derived from the Zod schemas the handlers actually validate with.
         Wish: jsonSchema(WishSchema),
         LibraryEntry: jsonSchema(LibraryEntrySchema),
+        LibraryReplacement: jsonSchema(LibraryReplacementSchema),
         FlagReason: jsonSchema(z.object({ reason: ReasonSchema })),
         DeclineReason: jsonSchema(z.object({ reason: DeclineReasonSchema.nullish() })),
         CommentBody: jsonSchema(z.object({ body: BodySchema })),
@@ -1428,11 +1544,21 @@ export async function buildOpenApiDocument() {
         get: {
           tags: ["library"],
           summary: "One library entry",
+          description: "An admin also gets its versions, and the digest of its file.",
           parameters: [libraryIdParam],
           responses: {
             "200": {
               description: "The entry.",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/LibraryModel" } } },
+              content: {
+                "application/json": {
+                  schema: {
+                    anyOf: [
+                      { $ref: "#/components/schemas/LibraryModelInFull" },
+                      { $ref: "#/components/schemas/LibraryModel" },
+                    ],
+                  },
+                },
+              },
             },
             "404": errorResponse("No such entry, or a retired one and you are a member."),
             ...COMMON_ERRORS,
@@ -1443,9 +1569,9 @@ export async function buildOpenApiDocument() {
           summary: "Edit, retire or restore an entry",
           description:
             "Admins only. A field left out keeps its value. `retired: true` " +
-            "takes the entry off the shelf, `false` puts it back. The file " +
-            "cannot be changed, and tickets already made from the entry are " +
-            "not affected by any of this.",
+            "takes the entry off the shelf, `false` puts it back. Its file is " +
+            "replaced at `/api/library/{id}/model`. Tickets already made from " +
+            "the entry are not affected by any of this.",
           parameters: [libraryIdParam],
           requestBody: {
             required: true,
@@ -1454,10 +1580,7 @@ export async function buildOpenApiDocument() {
                 schema: {
                   type: "object",
                   properties: {
-                    title: { type: "string", minLength: 1, maxLength: 120 },
-                    designer: { type: ["string", "null"], maxLength: 120 },
-                    license: { type: ["string", "null"], maxLength: 120 },
-                    sourceUrl: { type: ["string", "null"], format: "uri", maxLength: 2000 },
+                    ...libraryEntryProperties,
                     retired: { type: "boolean" },
                   },
                 },
@@ -1466,7 +1589,7 @@ export async function buildOpenApiDocument() {
             },
           },
           responses: {
-            "200": libraryResponse("The entry as it now stands."),
+            "200": libraryInFullResponse("The entry as it now stands."),
             "400": errorResponse("A field did not parse."),
             "403": errorResponse("Only the printer owner can do that."),
             "404": errorResponse("No such entry."),
@@ -1519,6 +1642,64 @@ export async function buildOpenApiDocument() {
             },
             "404": errorResponse("No such entry, or a retired one and you are a member."),
             "502": errorResponse("The file could not be read from disk."),
+            ...COMMON_ERRORS,
+          },
+        },
+        put: {
+          tags: ["library"],
+          summary: "Replace an entry's file",
+          description: `Admins only. ${REPLACING} A retired entry can be given a new file, and stays retired.`,
+          parameters: [libraryIdParam],
+          requestBody: replaceRequest,
+          responses: {
+            "200": libraryInFullResponse("The entry as it now stands."),
+            "400": errorResponse("Not multipart, no file, or a field did not parse."),
+            "403": errorResponse("Only the printer owner can do that."),
+            "404": errorResponse("No such entry."),
+            "409": errorResponse("The current file is not the one named. Read the entry again."),
+            "413": errorResponse("Larger than the cap."),
+            "422": errorResponse("The bytes are not an acceptable model."),
+            "502": errorResponse("The current file could not be read, or the new one not written. Nothing was saved."),
+            "503": errorResponse("Too many models are being handled at once."),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
+
+      "/api/library/{id}/versions": {
+        post: {
+          tags: ["library"],
+          summary: "Put an earlier file back",
+          description:
+            "Admins only. Makes a new version with a copy of that file, so " +
+            "nothing leaves the list. The entry itself says which versions " +
+            "there are. Putting back the file it already has changes nothing.",
+          parameters: [libraryIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["version"],
+                  properties: {
+                    version: { type: "integer", minimum: 1 },
+                    note: { type: "string", maxLength: 200, description: "One line. Left out, it says which version was put back." },
+                  },
+                },
+                example: { version: 2 },
+              },
+            },
+          },
+          responses: {
+            "200": libraryInFullResponse("The entry as it now stands."),
+            "400": errorResponse("No version was named, or the note did not parse."),
+            "403": errorResponse("Only the printer owner can do that."),
+            "404": errorResponse("No such entry, or it has no such version."),
+            "409": errorResponse("Somebody replaced the file at the same moment. Read the entry again."),
+            "422": errorResponse("The file is no longer an acceptable model."),
+            "502": errorResponse("A file could not be read or written. Nothing was saved."),
+            "503": errorResponse("Too many models are being handled at once."),
             ...COMMON_ERRORS,
           },
         },

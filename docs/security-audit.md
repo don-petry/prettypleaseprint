@@ -1004,13 +1004,15 @@ by `npm run verify:search`.
 
 Added after the audit above: the first credential that is not a person's.
 `REQUEST_TOKEN` is off unless set, and lets a script of the owner's add to the
-library and open requests for people. Every row is asserted by
+library, change what it added there and open requests for people. Every row is asserted by
 `npm run verify:helper`.
 
 | The risk | What stops it |
 | --- | --- |
 | It becomes a way to be somebody | `currentUser()` does not know it exists. In its own header, as a bearer token or as a cookie it is `401` from every other endpoint, and no page opens. |
-| It approves what it asked for | There is no route for it to approve, move, decline, flag, withdraw, comment, retire, edit, invite or download. A request opens as `Requested` whatever the body says. |
+| It approves what it asked for | There is no route for it to approve, move, decline, flag, withdraw, comment, retire, put an earlier file back, invite or download. A request opens as `Requested` whatever the body says. |
+| It changes what an admin checked | Only entries it added itself, which are marked as they are added; any other is `403` before a body is read. Entries from before the mark were marked from the trail, and a doubtful one is not. |
+| It swaps a good file for a bad one | It can, on its own entries. The new file goes through the upload's checks, the old one is kept and an admin can put it back, tickets already open have their own copy, and the trail has both digests. |
 | It is guessed, or set to something guessable | Under 32 characters the app refuses to start serving, by name. It is compared as a digest in constant time. |
 | An instance that never asked for it has it | Unset, every route under `/api/helper` is `404`, before the header is looked at, and the OpenAPI document does not mention them. |
 | The trail blames a person for what a script did | The rows have no `actorId`, say `request token`, and name who the request was for. The person is told as well. |
