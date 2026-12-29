@@ -33,6 +33,8 @@ services:
       # Off unless a deployment sets it. `verify:helper` has the same value, and
       # looks at an app without one by itself.
       REQUEST_TOKEN: stand-in-for-a-request-token-0123456789
+      # The same for `verify:operator`. Not the one above: the app refuses that.
+      OPERATOR_TOKEN: stand-in-for-an-operator-token-0123456789
       # Off as well, unless a deployment has a printer to start prints on. This
       # one is the stand-in below, and wins over .env.docker, so no suite can
       # ever talk to a real printer.

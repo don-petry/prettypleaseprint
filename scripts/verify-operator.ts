@@ -1,0 +1,655 @@
+/**
+ * End-to-end check of the operator token.
+ *
+ *   npm run verify:operator
+ *
+ * `OPERATOR_TOKEN` lets a tool on the owner's machine do what an admin tells it
+ * to: approve, attach, confirm the plate, start, and follow the print to its
+ * end. The stand-in printer (scripts/stubs/printer-stub.mjs) counts the commands
+ * to start. What this looks for is that the tool gets no further than the
+ * browser does, that nothing happens twice when it asks twice, and that a ticket
+ * moves only on what the printer says.
+ *
+ * The app under test needs PRINTER_ADDRESS to be the stand-in, and both tokens
+ * below; docker-compose.test.yml sets them. Never point it at a printer.
+ *
+ * DESTRUCTIVE: wipes users, stories and what was sliced. Development database only.
+ */
+import "./_env";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+
+import { db } from "../src/lib/db";
+import { storyRef } from "../src/lib/scope";
+import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
+import { goo, stl } from "./_goo";
+
+const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+const STUB = process.env.PRINTER_STUB_URL ?? "http://localhost:4050";
+const TOKEN = "stand-in-for-an-operator-token-0123456789";
+const REQUEST_TOKEN = "stand-in-for-a-request-token-0123456789";
+const BOARD = "00000000000stand";
+const BY = "operator token";
+
+let passed = 0;
+const failures: string[] = [];
+function check(name: string, ok: boolean, detail = "") {
+  console.info(`  ${ok ? "ok  " : "FAIL"}  ${name}${ok || !detail ? "" : `\n          ${detail.slice(0, 900)}`}`);
+  ok ? passed++ : failures.push(name);
+}
+const section = (t: string) => console.info(`\n── ${t} ${"─".repeat(Math.max(0, 54 - t.length))}`);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/** Everything the app has answered, to look through for what must not be in it. */
+const said: string[] = [];
+type Answer = { status: number; body: any; text: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+async function send(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<Answer> {
+  const raw = body instanceof Uint8Array || body instanceof FormData;
+  const r = await fetch(`${APP}${path}`, {
+    method, redirect: "manual",
+    headers: { ...(body === undefined || raw ? {} : { "content-type": "application/json" }), ...headers },
+    ...(body === undefined ? {} : { body: raw ? body as BodyInit : JSON.stringify(body) }),
+  });
+  const text = await r.text();
+  said.push(text);
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* a page */ }
+  return { status: r.status, body: parsed, text };
+}
+
+class Browser {
+  jar = new Map<string, string>();
+  async raw(url: string, init: RequestInit = {}) {
+    const r = await fetch(url, { ...init, redirect: "manual", headers: { origin: APP, ...this.cookie(), ...(init.headers as Record<string, string>) } });
+    for (const line of r.headers.getSetCookie()) {
+      const [pair] = line.split(";");
+      const i = pair!.indexOf("=");
+      this.jar.set(pair!.slice(0, i).trim(), pair!.slice(i + 1).trim());
+    }
+    return r;
+  }
+  cookie(): Record<string, string> {
+    return this.jar.size ? { cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ") } : {};
+  }
+  send(method: string, path: string, body?: unknown) {
+    return send(method, path, body, { origin: APP, ...this.cookie() });
+  }
+}
+
+async function signIn(user: { id: string; email: string }): Promise<Browser> {
+  const b = new Browser();
+  await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
+  await ensureCredentials(APP, user.id, usernameFor(user.email));
+  await signInWithPassword(b as never, APP, usernameFor(user.email));
+  return b;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function printer(path: string, body: unknown = {}): Promise<any> {
+  return (await fetch(`${STUB}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
+}
+const set = (to: Record<string, unknown>) => printer("/_set", to);
+const starts = async () => (await printer("/_seen")).starts.length as number;
+
+async function probe(env: Record<string, string>) {
+  const { stdout } = await promisify(execFile)(
+    "node_modules/.bin/tsx", ["--import", "./scripts/_server-only.mjs", "scripts/operator-probe.ts"],
+    { encoding: "utf8", env: { ...process.env, REQUEST_TOKEN, PRINTER_ADDRESS: "127.0.0.1", ...env } as NodeJS.ProcessEnv },
+  );
+  return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? "null") as
+    { refused: string | null; answers: Record<string, number>; documented: string[] };
+}
+
+const trail = (action: string, subject?: string) => db.auditEvent.findMany({ where: { action, ...(subject ? { subject } : {}) }, orderBy: { at: "asc" } });
+const statusOf = async (id: number) => (await db.story.findUniqueOrThrow({ where: { id } })).status;
+const via = (row: { detail: unknown } | undefined) => (row?.detail as { via?: string } | null)?.via;
+const all = (of: Answer[], status: number) => of.every((r) => r.status === status);
+const codes = (of: Answer[]) => of.map((r) => r.status).sort().join(" ");
+
+async function main() {
+  section("setup");
+  if (!(await fetch(`${STUB}/_seen`).catch(() => null))?.ok) throw new Error(`No stand-in printer at ${STUB}. See docker-compose.test.yml.`);
+  await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
+  await db.auditEvent.deleteMany();
+  await db.notification.deleteMany();
+  await db.story.deleteMany();
+  await db.printerConfirmation.deleteMany();
+  await db.session.deleteMany();
+  await db.invite.deleteMany();
+  await db.user.deleteMany({ where: { OR: [{ role: "client" }, { email: { in: ["second@example.com", "left@example.com"] } }] } });
+  await printer("/_reset");
+  const admin = await db.user.findFirstOrThrow({ where: { role: "admin" } }); // npm run db:seed
+  const person = (email: string, name: string, initials: string, role: "client" | "admin", banned = false) =>
+    db.user.create({ data: { email, name, initials, role, banned, emailVerified: true, invitedById: admin.id } });
+  const ayla = await person("ayla@example.com", "Ayla Berg", "AY", "client");
+  const second = await person("second@example.com", "Kwame Mensah", "KW", "admin");
+  const left = await person("left@example.com", "Lena Voss", "LV", "admin", true);
+  const ruben = await signIn(admin);
+  const aylaB = await signIn(ayla);
+
+  /** The tool, on the word of an admin. */
+  const tool = (method: string, path: string, body?: unknown, who: string | null = second.id, headers: Record<string, string> = {}) =>
+    send(method, `/api/operator/${path}`, body, { "x-operator-token": TOKEN, ...(who === null ? {} : { "x-on-behalf-of": who }), ...headers });
+
+  if ((await tool("GET", "admins", undefined, null)).status !== 200) {
+    throw new Error(`The app has no operator token. Start it with OPERATOR_TOKEN=${TOKEN}, as docker-compose.test.yml does.`);
+  }
+
+  let models = 0;
+  async function ticket(title: string, status = "Accepted"): Promise<{ id: number; model: string }> {
+    const bytes = stl(20 + ++models, 20, 10);
+    const form = new FormData();
+    form.set("file", new File([bytes as BlobPart], "part.stl"));
+    for (const [k, v] of Object.entries({ title, material: "PETG", colorName: "Slate", quantity: "1", tip: "A beer", note: "" })) form.set(k, v);
+    const r = await aylaB.send("POST", "/api/upload", form);
+    const id = r.body?.id ?? r.body?.story?.id ?? r.body?.storyId;
+    if (!id) throw new Error(`no ticket: ${r.status} ${r.text.slice(0, 200)}`);
+    if (status !== "Requested") await db.story.update({ where: { id }, data: { status: status as "Accepted" } });
+    return { id, model: sha256(bytes) };
+  }
+  async function attach(t: { id: number; model: string }, file: Buffer, filename = "part.goo"): Promise<Answer> {
+    const base = `requests/${t.id}/sliced`;
+    const opened = await tool("POST", base, { filename, size: file.length, modelSha256: t.model, sha256: sha256(file) });
+    if (!opened.body?.upload) return opened;
+    const { id, pieceBytes } = opened.body.upload;
+    for (let at = opened.body.upload.received; at < file.length; at += pieceBytes) {
+      const r = await tool("PUT", `${base}/uploads/${id}?offset=${at}`, file.subarray(at, at + pieceBytes));
+      if (r.status !== 200) return r;
+    }
+    return tool("POST", `${base}/uploads/${id}`);
+  }
+  const checkIt = (id: number, file: Buffer) => tool("POST", `requests/${id}/sliced/check`, { sha256: sha256(file), lookedThrough: true });
+  const looked = (ago = 0) => ({ plateEmpty: true, resinReady: true, tankReady: true, confirmedAt: new Date(Date.now() - ago).toISOString() });
+  const ready = (body: unknown = looked(), who = second.id) => tool("POST", "printer/ready", body, who);
+  const start = (id: number, file: Buffer, requestId: string = randomUUID(), who = second.id) =>
+    tool("POST", `requests/${id}/print`, { sha256: sha256(file), requestId }, who);
+  async function until(id: number, states: string[], ms = 40_000) {
+    for (const end = Date.now() + ms; ;) {
+      const now = await tool("GET", `requests/${id}/print`);
+      if (states.includes(now.body?.start?.state) || Date.now() > end) return now;
+      await pause(300);
+    }
+  }
+  const live = () => db.printerConfirmation.count({ where: { spentAt: null, cancelledAt: null } });
+  async function fresh() {
+    await db.printJob.deleteMany();
+    await db.printStart.deleteMany();
+    await db.printerConfirmation.deleteMany();
+    await printer("/_reset");
+  }
+
+  // ------------------------------------------------------------------
+  section("off unless it is set, and set properly");
+  const off = await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: TOKEN });
+  check("with no OPERATOR_TOKEN every endpoint is a 404, token or not",
+        Object.keys(off.answers).length === 15 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+  check("an empty one does not match an empty header",
+        Object.values((await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: "" })).answers).every((s) => s === 404));
+  check("and the API document does not mention any", off.documented.length === 0, off.documented.join(" "));
+  const same = await probe({ OPERATOR_TOKEN: REQUEST_TOKEN });
+  check("the request token over again stops the app, by name and without quoting it",
+        /OPERATOR_TOKEN is the same as REQUEST_TOKEN/.test(same.refused ?? "") && !same.refused!.includes(REQUEST_TOKEN), JSON.stringify(same));
+  const short = TOKEN.slice(0, 31);
+  const tooShort = await probe({ OPERATOR_TOKEN: short });
+  check("so does one of 31 characters", /OPERATOR_TOKEN is shorter/.test(tooShort.refused ?? "") && !tooShort.refused!.includes(short), JSON.stringify(tooShort));
+  check("and one with a space in it", /OPERATOR_TOKEN contains/.test((await probe({ OPERATOR_TOKEN: `${TOKEN} x` })).refused ?? ""));
+  const on = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: `${TOKEN}x` });
+  check("with one, another is a 401 from all of them", on.refused === null && Object.values(on.answers).every((s) => s === 401), JSON.stringify(on.answers));
+  check("and the document has them", on.documented.length === 12, on.documented.join(" "));
+
+  // ------------------------------------------------------------------
+  section("which token opens what");
+  const box = await ticket("Cable clip", "Requested");
+  const file = goo({ seed: 1, layers: 6 });
+  const here = `requests/${box.id}`;
+  const steps: Array<[string, string, unknown?]> = [
+    ["GET", "admins"], ["GET", here], ["POST", `${here}/approve`], ["GET", `${here}/sliced`], ["POST", `${here}/sliced`, {}],
+    ["PUT", `${here}/sliced/uploads/x?offset=0`, Buffer.alloc(1)], ["POST", `${here}/sliced/uploads/x`],
+    ["POST", `${here}/sliced/check`, { sha256: sha256(file), lookedThrough: true }], ["POST", "printer/ready", looked()],
+    ["GET", `${here}/print`], ["POST", `${here}/print`, { sha256: sha256(file), requestId: randomUUID() }],
+    ["POST", `${here}/job`, {}], ["POST", `${here}/job/printing`, { taskId: "x" }], ["POST", `${here}/job/done`, { taskId: "x" }],
+    ["POST", `${here}/job/ended`, { taskId: "x", outcome: "failed", reason: "It fell off" }],
+  ];
+  const everywhere = (headers: Record<string, string>) =>
+    Promise.all(steps.map(([m, p, b]) => send(m, `/api/operator/${p}`, b, { "x-on-behalf-of": admin.id, ...headers })));
+  for (const [what, headers] of Object.entries({
+    "no token": {}, "a wrong one": { "x-operator-token": `${TOKEN}x` },
+    "the request token in its own header": { "x-request-token": REQUEST_TOKEN },
+    "the request token in the operator token's": { "x-operator-token": REQUEST_TOKEN },
+    "the operator token in the request token's": { "x-request-token": TOKEN },
+    "the operator token as a bearer token": { authorization: `Bearer ${TOKEN}` },
+    "an admin's session": ruben.cookie(),
+  })) {
+    const got = await everywhere(headers as Record<string, string>);
+    check(`${what} is a 401 from all of it`, got.length === steps.length && all(got, 401), codes(got));
+  }
+  check("another site's page is refused with the right one",
+        all(await Promise.all(steps.filter(([m]) => m !== "GET").map(([m, p, b]) => tool(m, p, b, second.id, { origin: "https://evil.example" }))), 403));
+  const elsewhere: Array<[string, string, unknown?]> = [
+    ["GET", "/api/stories"], ["GET", `/api/stories/${box.id}`], ["POST", `/api/stories/${box.id}/advance`], ["POST", `/api/stories/${box.id}/decline`, {}],
+    ["POST", `/api/stories/${box.id}/flag`, { reason: "No good" }], ["DELETE", `/api/stories/${box.id}`], ["POST", "/api/printer/ready", looked()],
+    ["POST", `/api/stories/${box.id}/print`, { sha256: sha256(file) }], ["POST", `/api/stories/${box.id}/print/cancel`], ["POST", `/api/stories/${box.id}/print/close`],
+    ["GET", "/api/helper/people"], ["POST", "/api/helper/requests", {}], ["POST", "/api/library", {}],
+  ];
+  for (const headers of [{ "x-operator-token": TOKEN, "x-on-behalf-of": admin.id }, { "x-request-token": TOKEN }, { authorization: `Bearer ${TOKEN}` }]) {
+    const got = await Promise.all(elsewhere.map(([m, p, b]) => send(m, p, b, headers as unknown as Record<string, string>)));
+    check(`as ${Object.keys(headers)[0]} the operator token is a 401 everywhere else`, all(got, 401), codes(got));
+  }
+  const page = await send("GET", "/admin/settings", undefined, { "x-operator-token": TOKEN, "x-on-behalf-of": admin.id });
+  check("and no page opens for it", page.status === 307, String(page.status));
+  const doors = ["approve", "sliced/check", "print", "job", "job/printing", "job/done", "job/ended"];
+  const helperDoors = await Promise.all(doors.map((d) => send("POST", `/api/helper/requests/${box.id}/${d}`, {}, { "x-request-token": REQUEST_TOKEN })));
+  check("the request token still has no way to approve, confirm, start or move", all(helperDoors, 404), codes(helperDoors));
+  const none = ["decline", "advance", "flag", "withdraw", "comments", "priority", "requeue", "print/cancel", "print/close", "print/pause", "print/stop", "sliced/file"];
+  const missing = await Promise.all([
+    ...none.map((d) => tool("POST", `${here}/${d}`, {})), tool("GET", "settings"), tool("POST", "printer/stop", {}), tool("GET", "printer"), tool("GET", "people"),
+  ]);
+  const deleting = await tool("DELETE", here);
+  check("there is no way to decline, flag, comment, delete, pause, stop, set anything or read the printer",
+        all(missing, 404) && [404, 405].includes(deleting.status), `${codes(missing)} ${deleting.status}`);
+
+  // ------------------------------------------------------------------
+  section("in whose name");
+  const listed = await tool("GET", "admins", undefined, null);
+  check("the active admins are listed, and nobody else",
+        listed.body.admins.map((a: { id: string }) => a.id).sort().join() === [admin.id, second.id].sort().join(), listed.text);
+  const mine = steps.slice(1);
+  check("naming nobody is a 400 from all of it", all(await Promise.all(mine.map(([m, p, b]) => tool(m, p, b, null))), 400));
+  for (const [what, who] of [["somebody unknown", "nobody-at-all"], ["a name", "Kwame Mensah"], ["an address", second.email],
+                             ["somebody suspended", left.id], ["somebody who is not an admin", ayla.id]] as const) {
+    const rows = (await trail("operator.refused")).length;
+    const got = await Promise.all(mine.map(([m, p, b]) => tool(m, p, b, who)));
+    const after = await trail("operator.refused");
+    check(`${what} is a 403 from all of it, each with a row in the trail`,
+          all(got, 403) && after.length === rows + mine.length && after.at(-1)?.actorEmail === BY && !JSON.stringify(after).includes(who), codes(got));
+  }
+  check("nothing of all that did anything", (await statusOf(box.id)) === "Requested" && (await db.printerConfirmation.count()) === 0 &&
+        (await printer("/_seen")).connections === 0 && (await db.slicedFile.count()) === 0);
+
+  // ------------------------------------------------------------------
+  section("approving");
+  check("a body that asks for more is refused", (await tool("POST", `${here}/approve`, { status: "Printing" })).status === 400);
+  const rush = await Promise.all(Array.from({ length: 5 }, () => tool("POST", `${here}/approve`)));
+  const moves = await trail("story.status_changed", storyRef(box.id));
+  check("five at once accept it once", all(rush, 200) && rush.filter((r) => r.body.moved).length === 1 && (await statusOf(box.id)) === "Accepted" && moves.length === 1, codes(rush));
+  check("the trail names the admin, and the token", moves[0]?.actorId === second.id && moves[0].actorEmail === second.email && via(moves[0]) === BY, JSON.stringify(moves[0]));
+  check("the requester is told, as for a press in the browser",
+        (await db.notification.count({ where: { recipientId: ayla.id, storyId: box.id, text: { contains: "Kwame" } } })) === 1);
+  const again = await tool("POST", `${here}/approve`);
+  check("asked again after a lost answer, it stays accepted and does not move on",
+        again.status === 200 && again.body.moved === null && again.body.request.status === "Accepted" && (await statusOf(box.id)) === "Accepted", again.text);
+  for (const status of ["Printing", "Done", "Declined"]) {
+    const t = await ticket(`Is ${status}`, status);
+    const r = await tool("POST", `requests/${t.id}/approve`);
+    const row = (await trail("operator.refused", storyRef(t.id))).at(-1);
+    check(`one that is ${status} is refused, with a row`, r.status === 409 && (await statusOf(t.id)) === status && row?.actorId === second.id && via(row) === BY, r.text);
+  }
+  check("one there is none of", (await tool("POST", "requests/999999/approve")).status === 404 && (await tool("POST", "requests/99999999999/approve")).status === 404);
+  for (let i = 0; i < 4; i++) {
+    const t = await ticket(`Race ${i}`, "Requested");
+    await Promise.all([tool("POST", `requests/${t.id}/approve`), ruben.send("POST", `/api/stories/${t.id}/advance`), tool("POST", `requests/${t.id}/approve`)]);
+    const rows = (await trail("story.status_changed", storyRef(t.id))).map((e) => (e.detail as { from: string }).from);
+    // The browser's press may have come second, and then it is the next step.
+    check(`beside the browser (${i + 1}): no step is taken twice or back`, new Set(rows).size === rows.length &&
+          (await statusOf(t.id)) === (rows.length === 2 ? "Printing" : "Accepted"), rows.join());
+  }
+
+  // ------------------------------------------------------------------
+  section("the sliced file, and somebody's look at it");
+  check("the tool has to give the file's digest", (await tool("POST", `${here}/sliced`, { filename: "a.goo", size: file.length, modelSha256: box.model })).status === 400);
+  const wrongModel = await tool("POST", `${here}/sliced`, { filename: "a.goo", size: file.length, modelSha256: "0".repeat(64), sha256: sha256(file) });
+  check("one sliced from another model is refused", wrongModel.status === 409, wrongModel.text);
+  const attached = await attach(box, file);
+  check("it is attached, unchecked, and says who and how",
+        attached.status === 200 && attached.body.sliced.checked === null && attached.body.sliced.sentBy === "Kwame Mensah (operator token)", attached.text);
+  const checkPath = `${here}/sliced/check`;
+  check("a check has to be said in as many words",
+        all(await Promise.all([{ sha256: sha256(file) }, { sha256: sha256(file), lookedThrough: false }, { sha256: sha256(file), lookedThrough: "yes" },
+                               { lookedThrough: true }, { sha256: sha256(file), lookedThrough: true, start: true }].map((b) => tool("POST", checkPath, b))), 400));
+  check("and of the file that is there", (await tool("POST", checkPath, { sha256: "1".repeat(64), lookedThrough: true })).status === 409);
+  check("none of these checked it", (await tool("GET", `${here}/sliced`)).body.sliced.checked === null);
+  const checked = await checkIt(box.id, file);
+  const checkedRow = (await trail("sliced.checked")).at(-1);
+  check("said so, it is checked by them, with the tool named",
+        checked.body?.sliced?.checked?.by === "Kwame Mensah (operator token)" && checkedRow?.actorId === second.id && via(checkedRow) === BY, checked.text);
+  const whole = await tool("GET", here);
+  check("the ticket can be read with both", whole.body?.request?.id === box.id && whole.body.files.sliced.sha256 === sha256(file) && whole.body.files.modelSha256 === box.model, whole.text);
+
+  // ------------------------------------------------------------------
+  section("the plate, by somebody's word");
+  await fresh();
+  const { confirmedAt: _, ...noTime } = looked();
+  for (const [what, body] of Object.entries<Record<string, unknown>>({
+    "without the plate": { ...looked(), plateEmpty: undefined }, "without the resin": { ...looked(), resinReady: undefined },
+    "without the tank": { ...looked(), tankReady: undefined }, "with one of them false": { ...looked(), tankReady: false },
+    "with one of them only like true": { ...looked(), plateEmpty: "true" }, "with nothing": {},
+    "without when": noTime, "with a time in no zone": { ...looked(), confirmedAt: looked().confirmedAt.slice(0, 19) },
+    "with a look from six minutes ago": looked(6 * 60_000), "with one from in ten minutes": looked(-10 * 60_000), "with no date at all": { ...looked(), confirmedAt: "now" },
+    "with a start in the same breath": { ...looked(), start: true, sha256: sha256(file) },
+  })) {
+    const r = await ready(body);
+    check(`${what}: refused`, r.status === 400 && (await db.printerConfirmation.count()) === 0, `${r.status} ${r.text}`);
+  }
+  const notSaid = (await trail("print.refused")).filter((e) => (e.detail as { what?: string }).what === "confirm");
+  check("a refusal is in the trail, with who and the token", notSaid.length >= 10 && notSaid.every((e) => e.actorId === second.id && via(e) === BY), String(notSaid.length));
+  await set({ machine: [1], printStatus: 3 });
+  check("and refused while the printer prints, as in the browser", (await ready()).status === 409);
+  await fresh();
+  const when = looked(60_000);
+  const yes = await ready(when);
+  const yesRow = (await trail("printer.confirmed")).at(-1);
+  check("all three and when: it counts for half an hour from their look",
+        yes.status === 201 && yes.body.confirmation.by === "Kwame Mensah (operator token)" &&
+        Date.parse(yes.body.confirmation.expiresAt) === Date.parse(when.confirmedAt) + 30 * 60_000, yes.text);
+  const yesDetail = yesRow?.detail as { checked: string[]; confirmedAt: string } | undefined;
+  check("the trail has the three, who, when and the token", yesRow?.actorId === second.id && via(yesRow) === BY &&
+        yesDetail?.checked.length === 3 && yesDetail.confirmedAt === when.confirmedAt, JSON.stringify(yesRow));
+  check("nothing was started by it", (await starts()) === 0 && (await db.printStart.count()) === 0);
+
+  // ------------------------------------------------------------------
+  section("not started");
+  async function refusedFor(what: string, spoil: () => Promise<unknown>, words: RegExp, unspoil?: () => Promise<unknown>) {
+    await fresh();
+    await ready();
+    await spoil();
+    const r = await start(box.id, file);
+    const row = (await trail("print.refused")).at(-1);
+    check(what, r.status === 409 && words.test(r.body?.error ?? "") && (await starts()) === 0 && (await statusOf(box.id)) === "Accepted" &&
+          row?.actorId === second.id && via(row) === BY && words.test(JSON.stringify(row.detail)), `${r.status} ${r.text} ${JSON.stringify(row)}`);
+    await unspoil?.();
+  }
+  await refusedFor("nobody confirmed the plate", () => db.printerConfirmation.deleteMany(), /Nobody has confirmed/);
+  await refusedFor("the confirmation has expired", () => db.printerConfirmation.updateMany({ data: { expiresAt: new Date(Date.now() - 1000) } }), /30 minutes old/);
+  await refusedFor("the confirmation was used", () => db.printerConfirmation.updateMany({ data: { spentAt: new Date() } }), /was used/);
+  await refusedFor("something was printed since", () => printer("/_touch", { done: true }), /has printed/);
+  await refusedFor("the printer is printing", () => set({ machine: [1], printStatus: 3 }), /is printing/);
+  await refusedFor("the printer reports an error", () => set({ error: 9 }), /error \(9\)/);
+  await refusedFor("the printer is off", () => set({ offline: true }), /did not answer/);
+  const slicedRow = await db.slicedFile.findFirstOrThrow({ where: { storyId: box.id, removedAt: null } });
+  await refusedFor("nobody has checked the file", () => db.slicedFile.update({ where: { id: slicedRow.id }, data: { checkedAt: null } }), /Nobody has checked/,
+    () => db.slicedFile.update({ where: { id: slicedRow.id }, data: { checkedAt: slicedRow.checkedAt } }));
+  const other = await ticket("Another model");
+  const keyOf = async (id: number) => (await db.story.findUniqueOrThrow({ where: { id } })).storageKey;
+  const [model, otherModel] = [await keyOf(box.id), await keyOf(other.id)];
+  await db.story.update({ where: { id: other.id }, data: { storageKey: "aside" } });
+  await refusedFor("the slice is stale: the model is another one now", () => db.story.update({ where: { id: box.id }, data: { storageKey: otherModel } }), /model has changed/);
+  await db.story.update({ where: { id: box.id }, data: { storageKey: model } });
+  await db.story.update({ where: { id: other.id }, data: { storageKey: otherModel } });
+  await fresh();
+  await ready();
+  check("another file than the one attached", (await start(box.id, goo({ seed: 9 }))).status === 409);
+  const loose = await Promise.all([{ sha256: sha256(file) }, { requestId: randomUUID() }, { sha256: sha256(file), requestId: "short" },
+    { sha256: sha256(file), requestId: 7 }, { sha256: sha256(file), requestId: randomUUID(), ...looked() }].map((b) => tool("POST", `${here}/print`, b)));
+  check("no file, no name for the start, or a confirmation along with it", all(loose, 400), codes(loose));
+  check("none of that used the confirmation up", (await starts()) === 0 && (await live()) === 1);
+
+  // ------------------------------------------------------------------
+  section("started, and asked for twice");
+  const name = randomUUID();
+  await set({ pieceDelayMs: 600 });
+  const burst = await Promise.all(Array.from({ length: 4 }, () => start(box.id, file, name)));
+  check("four at once under one name are one start", all(burst, 202) && burst.every((r) => r.body.start.state === "sending") && (await db.printStart.count()) === 1, burst.map((r) => r.text).join("\n"));
+  const reused = await start(other.id, file, name);
+  check("the name does not do for another ticket", reused.status === 409 && /another start/.test(reused.body.error), reused.text);
+  const printing = await until(box.id, ["printing", "failed", "unknown"]);
+  check("it prints, and the ticket is Printing", printing.body.start?.state === "printing" && (await statusOf(box.id)) === "Printing", printing.text);
+  const replay = await start(box.id, file, name);
+  check("asked again after a lost answer: the same start, and no second one",
+        replay.status === 200 && replay.body.start.taskId === printing.body.start.taskId && (await starts()) === 1 && (await db.printStart.count()) === 1, replay.text);
+  const rows = await Promise.all(["print.requested", "print.commanded", "print.started"].map(async (a) => (await trail(a, storyRef(box.id))).at(-1)));
+  check("each step's row has the admin and the token", rows.every((r) => r?.actorId === second.id && via(r) === BY), JSON.stringify(rows));
+  await printer("/_end");
+  const stale = await ready({ ...when, confirmedAt: new Date(Date.now() - 60_000).toISOString() });
+  check("a look from before that start does not count again once it is over", stale.status === 409 && /since they looked/.test(stale.body.error) && (await live()) === 0, stale.text);
+  await pause(50);
+  check("a new look does", (await ready()).status === 201);
+  const late = await start(box.id, file, name);
+  check("and the old request still starts nothing", late.status === 200 && (await starts()) === 1 && (await live()) === 1, late.text);
+
+  const next = await ticket("Shelf pin");
+  const pin = goo({ seed: 5, layers: 5 });
+  await attach(next, pin);
+  await checkIt(next.id, pin);
+  await attach(other, pin);
+  await checkIt(other.id, pin);
+  await fresh();
+  await ready();
+  await set({ onFile: "wrong-md5" });
+  const failing = randomUUID();
+  await start(next.id, pin, failing);
+  const failed = await until(next.id, ["printing", "failed", "unknown"]);
+  await set({ onFile: "keep" });
+  const retried = await start(next.id, pin, failing);
+  await pause(2_500);
+  check("one that failed is not tried again under its name",
+        failed.body.start.state === "failed" && retried.status === 200 && retried.body.start.state === "failed" && (await starts()) === 0 && (await live()) === 1, retried.text);
+
+  await set({ onStart: "lost" });
+  const lostName = randomUUID();
+  await start(next.id, pin, lostName);
+  for (let i = 0; i < 100 && (await db.printStart.findUniqueOrThrow({ where: { requestId: lostName } })).state !== "unknown"; i++) await pause(200);
+  const unsure = await start(next.id, pin, lostName);
+  const otherName = await start(next.id, pin);
+  check("the printer's answer is lost: asking again sends nothing, under that name or another",
+        unsure.status === 202 && unsure.body.start.state === "unknown" && otherName.status === 409 && (await starts()) === 1, `${unsure.text} ${otherName.text}`);
+  await pause(1_000);
+  const found = await until(next.id, ["printing", "failed"], 25_000);
+  check("reading the printer settles it", found.body.start.state === "printing" && (await statusOf(next.id)) === "Printing" && (await starts()) === 1, found.text);
+  await db.story.update({ where: { id: next.id }, data: { status: "Accepted" } });
+
+  // ------------------------------------------------------------------
+  section("two at once");
+  await fresh();
+  await ready();
+  const two = await Promise.all([start(next.id, pin), start(other.id, pin, randomUUID(), admin.id), start(next.id, pin), start(other.id, pin)]);
+  check("two tools on two tickets: one goes through", codes(two) === "202 409 409 409", codes(two));
+  const winner = (await db.printStart.findFirstOrThrow({ where: { state: { not: "failed" } } })).storyId;
+  await until(winner, ["printing", "failed", "unknown"]);
+  check("  one command, one ticket moved", (await starts()) === 1 && (await statusOf(winner)) === "Printing" && (await statusOf(winner === next.id ? other.id : next.id)) === "Accepted");
+  await db.story.updateMany({ where: { id: { in: [next.id, other.id] } }, data: { status: "Accepted" } });
+  await fresh();
+  await ready();
+  const press = () => ruben.send("POST", `/api/stories/${next.id}/print`, { sha256: sha256(pin) });
+  const mixed = await Promise.all([start(next.id, pin), press(), start(next.id, pin), press()]);
+  await until(next.id, ["printing", "failed", "unknown"]);
+  check("a tool and the browser on one ticket: one goes through", codes(mixed) === "202 409 409 409" && (await starts()) === 1 && (await statusOf(next.id)) === "Printing", codes(mixed));
+
+  // ------------------------------------------------------------------
+  section("done, for a print started from the site");
+  const task = (await tool("GET", `requests/${next.id}/print`)).body.start.taskId as string;
+  const done = (id: number, taskId: string) => tool("POST", `requests/${id}/job/done`, { taskId });
+  async function notDone(what: string, id: number, taskId: string, words: RegExp) {
+    const r = await done(id, taskId);
+    const row = (await trail("print.refused", storyRef(id))).at(-1);
+    check(what, r.status === 409 && words.test(r.body.error) && (await statusOf(id)) === "Printing" && row?.actorId === second.id && via(row) === BY &&
+          (row?.detail as { what?: string }).what === "done", `${r.status} ${r.text}`);
+  }
+  const doubled = await tool("POST", `requests/${other.id}/job`, { filename: "x.goo", modelSha256: other.model, sha256: sha256(pin), taskId: task, layers: 5, exposureS: 2 });
+  check("it cannot be attached as one from outside as well", doubled.status === 409 && /started from here/.test(doubled.body.error), doubled.text);
+  await notDone("not while it is still printing", next.id, task, /still at it \(layer 0 of 5\)/);
+  await notDone("not for a task that is not this ticket's", next.id, "another-task", /no such print/);
+  const state = (await printer("/_seen")).state;
+  await printer("/_end", { layer: 3 });
+  await notDone("not when it says complete below the last layer", next.id, task, /ended at layer 3 of 5/);
+  await printer("/_end", { printStatus: 8, taskStatus: 3, layer: 5 });
+  await notDone("not when it was stopped", next.id, task, /did not complete/);
+  await printer("/_end", { printStatus: 9, taskStatus: 2, layer: 5 });
+  await notDone("not when only its record tells of a fault", next.id, task, /did not complete/);
+  await set({ machine: [0], printStatus: 0, layer: 0, history: [] });
+  await notDone("not when it has forgotten how it ended", next.id, task, /does not say/);
+  await set({ taskId: "somebody-elses", filename: "else.goo", printStatus: 9, layer: 5, layers: 5 });
+  await notDone("not when it reports another file as complete", next.id, task, /reporting another print/);
+  await set({ taskId: task, filename: "else.goo" });
+  await notDone("nor another file under this task", next.id, task, /another file/);
+  await set({ taskId: task, filename: state.filename, history: state.history, tasks: { [task]: { name: "else.goo", md5: "", status: 1, layer: 5 } } });
+  await notDone("nor when its record of the task is of another file", next.id, task, /another file/);
+  await set({ tasks: state.tasks, offline: true });
+  await notDone("nor when it does not answer", next.id, task, /did not answer/);
+  await set({ offline: false, board: "00000000000other" });
+  await notDone("nor when another printer does", next.id, task, /Another printer/);
+  await set({ board: BOARD });
+  await printer("/_end");
+  const finishes = await Promise.all([done(next.id, task), done(next.id, task), done(next.id, task)]);
+  check("complete at its last layer: Done, once", all(finishes, 200) && finishes.filter((r) => r.body.moved).length === 1 &&
+        finishes.every((r) => r.body.job.state === "finished" && r.body.job.lastLayer === 5) && (await statusOf(next.id)) === "Done", finishes.map((r) => r.text).join("\n"));
+  const path = (await trail("story.status_changed", storyRef(next.id))).slice(-2);
+  check("by the flow's own steps, each with who, the token and what it means",
+        path.map((e) => (e.detail as { to: string }).to).join() === "Delivery,Done" &&
+        path.every((e) => e.actorId === second.id && via(e) === BY && /Nobody has said how it came out/.test(JSON.stringify(e.detail))), JSON.stringify(path));
+  check("the trail has what the printer said", ((await trail("print.finished", storyRef(next.id))).at(-1)?.detail as { lastLayer?: number })?.lastLayer === 5);
+  check("the requester is told that the printer finished, not that it is good",
+        (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "only a look at it tells" } } })) === 1);
+  check("asked again it is Done still", (await done(next.id, task)).body.moved === null);
+  const adminPage = (await ruben.send("GET", `/story/${next.id}`)).text;
+  check("the ticket says so to an admin, and the requester's page has none of it",
+        adminPage.includes('data-print-job="finished"') && adminPage.includes("reports that for a failed print too") &&
+        !/data-print-job|data-print-panel/.test((await aylaB.send("GET", `/story/${next.id}`)).text));
+
+  // ------------------------------------------------------------------
+  section("a print sent from outside the site");
+  const ext = await ticket("Desk hook", "Requested");
+  await tool("POST", `requests/${ext.id}/approve`);
+  const slice = { filename: "desk-hook.goo", modelSha256: ext.model, sha256: "a".repeat(64), layers: 40, layerHeightMm: 0.05, exposureS: 2.5, bottomExposureS: 30, bottomLayers: 4 };
+  const job = (id: number, body: unknown) => tool("POST", `requests/${id}/job`, body);
+  const seen = (id: number, taskId: string) => tool("POST", `requests/${id}/job/printing`, { taskId });
+  const ended = (id: number, taskId: string, outcome: string, reason: string) => tool("POST", `requests/${id}/job/ended`, { taskId, outcome, reason });
+  /** From another tool, or the printer's own screen. */
+  const outside = async (filename = slice.filename, layers = slice.layers) => (await printer("/_touch", { name: filename, layers })).state.taskId as string;
+  await fresh();
+  const bad = await Promise.all([{ ...slice }, { ...slice, taskId: "x", layers: undefined }, { ...slice, taskId: "x", exposureS: undefined }, { ...slice, taskId: "x", sha256: "1" },
+    { ...slice, taskId: "x", filename: "/local/desk-hook.goo" }, { ...slice, taskId: "a b" }, { ...slice, taskId: "x", status: "Printing" }].map((b) => job(ext.id, b)));
+  check("a record with something missing, wrong or extra is refused", all(bad, 400), codes(bad));
+  check("so is one of another model", (await job(ext.id, { ...slice, taskId: "x", modelSha256: "0".repeat(64) })).status === 409);
+  const early = await ticket("Not yet accepted", "Requested");
+  check("so is one for a ticket nobody accepted", (await job(early.id, { ...slice, modelSha256: early.model, taskId: "x" })).status === 409);
+  const plain = await job(ext.id, { ...slice, taskId: "x" });
+  check("a whole one is only a record: the ticket stays Accepted, and the printer is not asked",
+        plain.status === 201 && plain.body.job.state === "attached" && (await statusOf(ext.id)) === "Accepted" && (await printer("/_seen")).connections === 0, plain.text);
+
+  async function notSeen(what: string, words: RegExp, set_up: () => Promise<string>) {
+    await fresh();
+    const taskId = await set_up();
+    const put = await job(ext.id, { ...slice, taskId });
+    const r = await seen(ext.id, taskId);
+    const row = (await trail("print.refused", storyRef(ext.id))).at(-1);
+    check(what, put.status === 201 && r.status === 409 && words.test(r.body.error) && (await statusOf(ext.id)) === "Accepted" &&
+          row?.actorId === second.id && via(row) === BY, `${put.text} ${r.status} ${r.text}`);
+    return taskId;
+  }
+  await notSeen("not Printing when nobody confirmed the plate", /Nobody has confirmed/, () => outside());
+  await notSeen("not on a confirmation that has expired", /30 minutes old/, async () => {
+    await ready(); await db.printerConfirmation.updateMany({ data: { expiresAt: new Date(Date.now() - 1) } }); return outside();
+  });
+  await notSeen("not on one that was used", /was used/, async () => {
+    await ready(); await db.printerConfirmation.updateMany({ data: { spentAt: new Date() } }); return outside();
+  });
+  await notSeen("not while the printer is idle", /not printing/, async () => { await ready(); return "not-begun"; });
+  await notSeen("not when it is printing another file", /something else/, async () => { await ready(); await outside("else.goo"); return "mine"; });
+  check("  which uses the confirmation up, as any print does", (await live()) === 0);
+  await notSeen("not when that task is another file", /something else/, async () => { await ready(); return outside("else.goo"); });
+  await notSeen("not when its file has another number of layers", /41 layers/, async () => { await ready(); return outside(slice.filename, 41); });
+  await notSeen("not when it is the second print since the plate was looked at", /not the first print/, async () => {
+    await ready(); await printer("/_touch", { done: true }); return outside();
+  });
+  await notSeen("not when it was complete before anybody asked", /not printing/, async () => { await ready(); const t = await outside(); await printer("/_end"); return t; });
+  await notSeen("not when the printer does not answer", /did not answer/, async () => { await ready(); const t = await outside(); await set({ offline: true }); return t; });
+  const paused = await notSeen("not while it is paused", /not printing it at this moment/, async () => { await ready(); const t = await outside(); await set({ printStatus: 6 }); return t; });
+  await set({ printStatus: 3 });
+  await notDone_attached(paused);
+  async function notDone_attached(taskId: string) {
+    const r = await done(ext.id, taskId);
+    check("nor Done, before it was seen printing", r.status === 409 && (await statusOf(ext.id)) === "Accepted", r.text);
+  }
+  const at = await Promise.all([seen(ext.id, paused), seen(ext.id, paused), seen(ext.id, paused)]);
+  check("printing it, on a live confirmation: Printing, once", all(at, 200) && at.filter((r) => r.body.moved).length === 1 && (await statusOf(ext.id)) === "Printing", at.map((r) => r.text).join("\n"));
+  const spent = await db.printerConfirmation.findFirstOrThrow();
+  check("the confirmation is spent by it", spent.spentAt !== null && (await db.printJob.findUniqueOrThrow({ where: { taskId: paused } })).confirmationId === spent.id);
+  const seenRow = (await trail("print.seen", storyRef(ext.id))).at(-1);
+  check("the trail has who, the token, and whose look at the plate it was", seenRow?.actorId === second.id && via(seenRow) === BY && /Kwame/.test(JSON.stringify(seenRow.detail)), JSON.stringify(seenRow));
+  check("the site sent the printer no command to start", (await starts()) === 0);
+  check("attached again after a lost answer it is the same one", (await job(ext.id, { ...slice, taskId: paused })).body.job?.state === "printing" && (await db.printJob.count()) === 1);
+  check("but not with another file", (await job(ext.id, { ...slice, taskId: paused, sha256: "b".repeat(64) })).status === 409);
+  check("nor to another ticket", (await job(other.id, { ...slice, modelSha256: other.model, taskId: paused })).status === 409);
+  check("nor another print beside it", (await job(ext.id, { ...slice, taskId: "second" })).status === 409);
+
+  section("how it ended");
+  await notDone("Done is refused while it prints", ext.id, paused, /still at it/);
+  check("and so is a note that it failed", (await ended(ext.id, paused, "failed", "Came off the plate")).status === 409);
+  await printer("/_end", { printStatus: 8, taskStatus: 3, layer: 12 });
+  await notDone("Done is refused when it was stopped", ext.id, paused, /did not complete/);
+  check("a note needs a reason, and one of two outcomes",
+        all([await ended(ext.id, paused, "failed", ""), await ended(ext.id, paused, "done", "All good")], 400));
+  const note = await ended(ext.id, paused, "failed", "Came off the plate at layer 12");
+  const noteRow = (await trail("print.failed", storyRef(ext.id))).at(-1);
+  check("a failed print is noted, and the ticket stays Printing", note.body?.job?.state === "failed" && (await statusOf(ext.id)) === "Printing" &&
+        noteRow?.actorId === second.id && via(noteRow) === BY && /layer 12/.test(JSON.stringify(noteRow.detail)), note.text);
+  check("the same again is the same note", (await ended(ext.id, paused, "failed", "Came off the plate at layer 12")).status === 200 && (await trail("print.failed", storyRef(ext.id))).length === 1);
+  check("the ticket shows it", (await ruben.send("GET", `/story/${ext.id}`)).text.includes("Came off the plate at layer 12"));
+  await printer("/_end");
+  await notDone("a print that was noted as failed is not Done, whatever the printer says", ext.id, paused, /is failed/);
+
+  await pause(50);
+  check("the next try needs its own look at the plate", (await ready()).status === 201);
+  const second1 = await outside();
+  await job(ext.id, { ...slice, taskId: second1 });
+  const third = await seen(ext.id, second1);
+  check("and is followed on the same ticket", third.status === 200 && third.body.job.state === "printing" && third.body.moved === null && (await statusOf(ext.id)) === "Printing", third.text);
+  await printer("/_end");
+  await outside("somebody-elses.goo", 7);
+  const byRecord = await done(ext.id, second1);
+  check("another print since: its record of this one is enough", byRecord.status === 200 && byRecord.body.moved?.to === "Done" && (await statusOf(ext.id)) === "Done", byRecord.text);
+  const once = (await trail("print.finished", storyRef(ext.id))).length;
+  await done(ext.id, second1);
+  check("asked again it changes nothing", once === 1 && (await trail("print.finished", storyRef(ext.id))).length === 1);
+  await fresh();
+  const cancelled = await ticket("Coat peg", "Printing");
+  await ready();
+  const peg = await outside();
+  await job(cancelled.id, { ...slice, modelSha256: cancelled.model, taskId: peg });
+  await seen(cancelled.id, peg);
+  await set({ offline: true });
+  check("a cancelled one can be noted with the printer off", (await ended(cancelled.id, peg, "cancelled", "Out of resin")).body?.job?.state === "cancelled");
+  await set({ offline: false });
+
+  // ------------------------------------------------------------------
+  section("the database, by itself");
+  const code = (p: Promise<unknown>) => p.then(() => "went through", (e: { code?: string; message: string }) => e.code ?? (/printJob_printing_has_confirmation/.test(e.message) ? "check" : e.message));
+  const bare = { storyId: other.id, filename: "x.goo", modelSha256: other.model, sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x" };
+  check("no print counts as printing without what it stands on", (await code(db.printJob.create({ data: { ...bare, taskId: "t1", state: "printing" } }))) === "check");
+  await db.printJob.create({ data: { ...bare, taskId: "t2" } });
+  check("one open print a ticket", (await code(db.printJob.create({ data: { ...bare, taskId: "t3" } }))) === "P2002");
+  check("and one record a task", (await code(db.printJob.create({ data: { ...bare, storyId: cancelled.id, taskId: "t2" } }))) === "P2002");
+
+  // ------------------------------------------------------------------
+  section("what must not be told");
+  const events = await db.auditEvent.findMany();
+  const everything = said.join("\n") + JSON.stringify(events) + JSON.stringify(await db.notification.findMany());
+  for (const [what, secret] of [["the operator token", TOKEN], ["the request token", REQUEST_TOKEN], ["the printer's address", "printer-stub"],
+                                ["its address as a number", "127.0.0.1"], ["its board's id", BOARD]] as const) {
+    check(`${what} is in no answer, page, audit row or notification`, !everything.includes(secret), everything.slice(Math.max(0, everything.indexOf(secret) - 80), everything.indexOf(secret) + 60));
+  }
+  const byTool = events.filter((e) => e.actorId === second.id);
+  check("every row in the name of the admin who only ever used the tool says so", byTool.length > 100 && byTool.every((e) => via(e) === BY),
+        JSON.stringify(byTool.find((e) => via(e) !== BY)));
+  // On this ticket the other admin only ever pressed the button.
+  const byHand = events.filter((e) => e.subject === storyRef(next.id) && e.actorId === admin.id);
+  check("and none of the browser's does", byHand.length > 0 && byHand.every((e) => via(e) === undefined), JSON.stringify(byHand));
+
+  // ------------------------------------------------------------------
+  section("teardown");
+  await db.story.deleteMany();
+  await db.printerConfirmation.deleteMany();
+  await printer("/_reset");
+  await db.user.deleteMany({ where: { id: { in: [second.id, left.id] } } });
+  check("nothing is left for the next suite", (await db.slicedFile.count()) === 0 && (await db.printStart.count()) === 0 && (await db.printJob.count()) === 0);
+
+  console.info(`\n${passed} checks passed, ${failures.length} failed` + (failures.length ? `:\n  - ${failures.join("\n  - ")}` : ""));
+  process.exitCode = failures.length ? 1 : 0;
+}
+
+main()
+  .catch((e) => { console.error(e); process.exitCode = 1; })
+  .finally(() => db.$disconnect());
