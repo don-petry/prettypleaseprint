@@ -29,13 +29,13 @@ export async function PrintPanel({ user, story, error }: {
   error?: string;
 }) {
   const state = await printState(user, story.id);
-  const { start, confirmation, waitingFor } = state;
+  const { start, job, confirmation, waitingFor } = state;
   const accepted = story.status === "Accepted";
   const underWay = start && ["sending", "commanding", "unknown"].includes(start.state) ? start : null;
   // Once it has moved on there is only what became of the start to say. One
   // that is under way is shown wherever the ticket is: it holds up every other
   // ticket's, and this is where it is ended.
-  if (!accepted && !underWay && !(start && story.status === "Printing")) return null;
+  if (!accepted && !underWay && !job && !(start && story.status === "Printing")) return null;
 
   const [t, voice, bytes, messages, files] = await Promise.all([
     getTranslations("printing"),
@@ -95,7 +95,17 @@ export async function PrintPanel({ user, story, error }: {
           <StartWatch storyId={story.id} seen={`${underWay.state} ${underWay.sentBytes}`} />
         </div>
       )}
-      {start?.state === "printing" && (
+      {job && (
+        <div className="mt-[13.2px]" data-print-job={job.state}>
+          <Notice tone={job.state === "printing" ? "good" : job.state === "failed" || job.state === "cancelled" ? "warn" : "info"}>
+            {job.state === "attached" ? t("jobAttached", { name: job.by, filename: job.filename })
+              : job.state === "printing" ? t("jobPrinting", { filename: job.filename, ago: ago(job.printingAt ?? job.at) })
+              : t(job.state === "finished" ? "jobFinished" : job.state === "failed" ? "jobFailed" : "jobCancelled",
+                  { filename: job.filename, ago: ago(job.endedAt ?? job.at), note: job.note ?? "" })}
+          </Notice>
+        </div>
+      )}
+      {start?.state === "printing" && !job && (
         <div className="mt-[13.2px]"><Notice tone="good">{t("printing", { name: start.by, ago: ago(start.at) })}</Notice></div>
       )}
       {start?.reason && start.reason !== error && !underWay && start.state !== "printing" && (

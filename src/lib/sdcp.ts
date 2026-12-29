@@ -46,7 +46,15 @@ export class SdcpError extends Error {}
 export type Status = {
   /** What the machine is doing. More than one at a time is possible. */
   machine: number[];
-  print: { status: number; error: number; filename: string; taskId: string };
+  print: {
+    status: number;
+    error: number;
+    filename: string;
+    taskId: string;
+    /** How far it is, and of how many. Null when it does not say. */
+    layer: number | null;
+    layers: number | null;
+  };
   /** Lifts the release film has taken: one more with every layer printed. */
   film: number | null;
 };
@@ -67,6 +75,11 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+const whole = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null);
+
+/** What the printer keeps of a print. `status` is 1 for completed, 2 for a fault, 3 for stopped. */
+export type Task = { name: string; md5: string; status: number | null; layer: number | null };
+
 function readStatus(raw: unknown): Status {
   const print = isObject(raw) ? raw.PrintInfo : null;
   if (!isObject(raw) || !isObject(print)) throw new SdcpError("a status without the parts one has");
@@ -86,6 +99,8 @@ function readStatus(raw: unknown): Status {
       error: print.ErrorNumber as number,
       filename: print.Filename,
       taskId: print.TaskId,
+      layer: whole(print.CurrentLayer),
+      layers: whole(print.TotalLayer),
     },
     film: Number.isInteger(raw.ReleaseFilm) ? (raw.ReleaseFilm as number) : null,
   };
@@ -297,12 +312,15 @@ export class PrinterSession {
   }
 
   /** The file each of these prints was of, by its id. */
-  async tasks(ids: string[]): Promise<Map<string, { name: string; md5: string }>> {
+  async tasks(ids: string[]): Promise<Map<string, Task>> {
     const { HistoryDetailList } = await this.asked(CMD.tasks, { Id: ids });
-    const found = new Map<string, { name: string; md5: string }>();
+    const found = new Map<string, Task>();
     for (const task of Array.isArray(HistoryDetailList) ? HistoryDetailList : []) {
       if (!isObject(task) || typeof task.TaskId !== "string" || typeof task.TaskName !== "string") continue;
-      found.set(task.TaskId, { name: baseName(task.TaskName), md5: String(task.MD5 ?? "").toLowerCase() });
+      found.set(task.TaskId, {
+        name: baseName(task.TaskName), md5: String(task.MD5 ?? "").toLowerCase(),
+        status: whole(task.TaskStatus), layer: whole(task.AlreadyPrintLayer),
+      });
     }
     return found;
   }

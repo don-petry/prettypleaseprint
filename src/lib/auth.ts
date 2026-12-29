@@ -23,6 +23,7 @@ import { isBuildPhase } from "@/lib/runtime";
 import { enabledSources } from "@/lib/import-source";
 import { searchSources } from "@/lib/search-source";
 import { printerAddress } from "@/lib/printer-address";
+import { operatorToken } from "@/lib/operator-token";
 import { requestToken } from "@/lib/request-token";
 import { DEFAULT_PRODUCT_NAME, effectiveSettings } from "@/lib/settings";
 import {
@@ -81,6 +82,8 @@ if (!isBuildPhase) enabledSources();
 if (!isBuildPhase) searchSources();
 // The same for a REQUEST_TOKEN too short to be a secret.
 if (!isBuildPhase) requestToken();
+// Or an OPERATOR_TOKEN that is, or that is the request token over again.
+if (!isBuildPhase) operatorToken();
 // And for a PRINTER_ADDRESS that is more than a host, or not on a network of
 // one's own.
 if (!isBuildPhase) printerAddress();

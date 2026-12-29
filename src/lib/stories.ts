@@ -386,8 +386,15 @@ async function loadForAdmin(actor: Actor, id: number) {
  * simply `Requested → Accepted` — and every later hop; the button label
  * differs, the operation does not.
  */
-export async function advanceStory(actor: Actor, id: number) {
+/**
+ * `from`: the only status to move it on from. For whoever cannot see the ticket
+ * as they press, and would otherwise move it twice by asking twice.
+ */
+export async function advanceStory(actor: Actor, id: number, { from }: { from?: StoryStatus } = {}) {
   const story = await loadForAdmin(actor, id);
+  if (from && story.status !== from) {
+    throw problem(409, `${storyRef(story.id)} is ${story.status.toLowerCase()}, not ${from.toLowerCase()}.`);
+  }
 
   const next = nextStatus(story.status);
   if (!next) throw problem(409, `${story.status} is the end of the line.`);
@@ -398,7 +405,9 @@ export async function advanceStory(actor: Actor, id: number) {
     asProblem(e);
   }
 
-  await db.story.update({ where: { id: story.id }, data: { status: next } });
+  // Only from where it was read: somebody else may have moved it since.
+  const { count } = await db.story.updateMany({ where: { id: story.id, status: story.status }, data: { status: next } });
+  if (count === 0) throw problem(409, `${storyRef(story.id)} was moved by somebody else just now. Look again.`);
   // It may have left the printer, and its sliced file with it.
   await sweepSliced().catch((error) => console.error("[sliced] not swept", error));
 

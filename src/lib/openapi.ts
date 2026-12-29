@@ -12,6 +12,9 @@ import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, Re
 import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema, LibraryReplacementSchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 import { printerConfigured } from "@/lib/printer-address";
+import { ON_BEHALF_OF_HEADER } from "@/lib/operator";
+import { OPERATOR_TOKEN_HEADER, operatorToken } from "@/lib/operator-token";
+import { PrintJobSchema, PrintNoteSchema } from "@/lib/print-job";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
 /**
@@ -930,6 +933,74 @@ function attachPaths(base: string, common: Record<string, unknown>, errors: Reco
   };
 }
 
+const JOB_SCHEMA = {
+  type: ["object", "null"],
+  description: "A print at the printer: one that was sent from outside the site, or how one that was started here ended.",
+  properties: {
+    state: {
+      type: "string",
+      enum: ["attached", "printing", "finished", "failed", "cancelled"],
+      description:
+        "`printing` and `finished` are what the printer reported. `finished` means that it completed its last " +
+        "layer, which it reports for a print that failed as well. `failed` and `cancelled` are a person's word.",
+    },
+    filename: { type: "string" },
+    taskId: { type: "string" },
+    modelSha256: DIGEST,
+    sha256: { ...DIGEST, description: "Of the sliced file, as it was given. The printer does not confirm it." },
+    about: { type: "object", description: "Layers, exposure, and what else was said of the slice." },
+    by: { type: "string" },
+    lastLayer: { type: ["integer", "null"] },
+    note: { type: ["string", "null"], description: "Why it failed or was cancelled." },
+    at: { type: "string", format: "date-time" },
+    printingAt: { type: ["string", "null"], format: "date-time" },
+    endedAt: { type: ["string", "null"], format: "date-time" },
+  },
+};
+
+/** How a start is going, and what is known of the print. */
+const PRINT_STATE = {
+  type: "object",
+  properties: {
+    start: {
+      type: ["object", "null"],
+      description: "The ticket's newest start.",
+      properties: {
+        state: {
+          type: "string",
+          enum: ["sending", "commanding", "unknown", "printing", "failed", "cancelled", "closed"],
+          description:
+            "`unknown`: the printer was told to start and never answered. It is not told again; asking here has the " +
+            "app look at the printer, and an admin can close it.",
+        },
+        reason: { type: ["string", "null"] },
+        by: { type: "string" },
+        sentBytes: { type: "integer" },
+        totalBytes: { type: "integer" },
+        at: { type: "string", format: "date-time" },
+        taskId: { type: ["string", "null"], description: "The printer's id for the print, once it reported one." },
+        endedAt: { type: ["string", "null"], format: "date-time" },
+      },
+    },
+    job: JOB_SCHEMA,
+    waitingFor: {
+      type: ["object", "null"],
+      description: "Another ticket whose start has to end first.",
+      properties: { id: { type: "integer" }, ref: { type: "string" } },
+    },
+    confirmation: {
+      type: "object",
+      properties: {
+        ok: { type: "boolean" },
+        reason: { type: "string", description: "Why there is none that counts." },
+        by: { type: "string" },
+        at: { type: "string", format: "date-time" },
+        expiresAt: { type: "string", format: "date-time" },
+      },
+    },
+  },
+};
+
 /**
  * Starting prints. Described only where `PRINTER_ADDRESS` is set: elsewhere
  * these answer 404, and so should the document.
@@ -940,45 +1011,6 @@ function printerPaths(helper: boolean) {
     "401": COMMON_ERRORS["401"],
     "403": errorResponse("Admins only."),
     "500": COMMON_ERRORS["500"],
-  };
-  const state = {
-    type: "object",
-    properties: {
-      start: {
-        type: ["object", "null"],
-        description: "The ticket's newest start.",
-        properties: {
-          state: {
-            type: "string",
-            enum: ["sending", "commanding", "unknown", "printing", "failed", "cancelled", "closed"],
-            description:
-              "`unknown`: the printer was told to start and never answered. It is not told again; asking here has the " +
-              "app look at the printer, and an admin can close it.",
-          },
-          reason: { type: ["string", "null"] },
-          by: { type: "string" },
-          sentBytes: { type: "integer" },
-          totalBytes: { type: "integer" },
-          at: { type: "string", format: "date-time" },
-          endedAt: { type: ["string", "null"], format: "date-time" },
-        },
-      },
-      waitingFor: {
-        type: ["object", "null"],
-        description: "Another ticket whose start has to end first.",
-        properties: { id: { type: "integer" }, ref: { type: "string" } },
-      },
-      confirmation: {
-        type: "object",
-        properties: {
-          ok: { type: "boolean" },
-          reason: { type: "string", description: "Why there is none that counts." },
-          by: { type: "string" },
-          at: { type: "string", format: "date-time" },
-          expiresAt: { type: "string", format: "date-time" },
-        },
-      },
-    },
   };
   const helperErrors = { "401": errorResponse("No request token, or the wrong one."), "500": COMMON_ERRORS["500"] };
   return {
@@ -1070,7 +1102,7 @@ function printerPaths(helper: boolean) {
         ...common,
         summary: "How a start is going",
         parameters: [storyIdParam],
-        responses: { "200": json("How it stands.", state), "404": errorResponse("No such ticket."), ...errors },
+        responses: { "200": json("How it stands.", PRINT_STATE), "404": errorResponse("No such ticket."), ...errors },
       },
       post: {
         ...common,
@@ -1093,7 +1125,7 @@ function printerPaths(helper: boolean) {
           },
         },
         responses: {
-          "202": json("Under way. Ask with GET how it goes.", state),
+          "202": json("Under way. Ask with GET how it goes.", PRINT_STATE),
           "404": errorResponse("No such ticket."),
           "409": errorResponse("Why it was not started."),
           ...errors,
@@ -1105,7 +1137,7 @@ function printerPaths(helper: boolean) {
         ...common,
         summary: "Call off a start whose file is still being sent",
         parameters: [storyIdParam],
-        responses: { "200": json("Called off.", state), "409": errorResponse("Nothing is being sent."), ...errors },
+        responses: { "200": json("Called off.", PRINT_STATE), "409": errorResponse("Nothing is being sent."), ...errors },
       },
     },
     "/api/stories/{id}/print/close": {
@@ -1114,9 +1146,198 @@ function printerPaths(helper: boolean) {
         summary: "Close a start the printer never answered",
         description: "For an admin who has been to look at the printer. Until then no other start is possible.",
         parameters: [storyIdParam],
-        responses: { "200": json("Closed.", state), "409": errorResponse("There is no such start."), ...errors },
+        responses: { "200": json("Closed.", PRINT_STATE), "409": errorResponse("There is no such start."), ...errors },
       },
     },
+  };
+}
+
+/**
+ * The owner's own tool, with the operator token. The same operations as an
+ * admin has, less some, and each in the name of one.
+ */
+function operatorPaths(printer: boolean) {
+  const common = { tags: ["operator"], security: [{ operatorToken: [] }] };
+  const errors = {
+    "401": errorResponse("No operator token, or the wrong one."),
+    "403": errorResponse("`X-On-Behalf-Of` does not name an active admin."),
+    "500": COMMON_ERRORS["500"],
+  };
+  const body = (schema: unknown) => ({ required: true, content: { "application/json": { schema } } });
+  const task = body({ type: "object", required: ["taskId"], properties: { taskId: { type: "string", description: "The printer's id for the print." } } });
+  const moved = {
+    type: ["object", "null"],
+    description: "Null when it was so already.",
+    properties: { from: { type: "string" }, to: { type: "string" } },
+  };
+  const refusal = { "404": errorResponse("No such ticket."), "409": errorResponse("Why not. Nothing was changed.") };
+  const base = "/api/operator/requests/{id}";
+
+  const everywhere = {
+    [base]: {
+      get: {
+        ...common,
+        summary: "One ticket, and the files on it",
+        description: "`files` is as `GET …/sliced` gives it, and null on an instance without a printer.",
+        parameters: [storyIdParam],
+        responses: {
+          "200": json("The ticket.", { type: "object", properties: { request: { $ref: "#/components/schemas/Story" }, files: { type: ["object", "null"] } } }),
+          "404": errorResponse("No such ticket."),
+          ...errors,
+        },
+      },
+    },
+    [`${base}/approve`]: {
+      post: {
+        ...common,
+        summary: "Accept a request",
+        description: "From `Requested` to `Accepted` and no further. One that is accepted already is a `200` with `moved: null`.",
+        parameters: [storyIdParam],
+        responses: {
+          "200": json("Accepted.", { type: "object", properties: { request: { $ref: "#/components/schemas/Story" }, moved } }),
+          ...refusal, ...errors,
+        },
+      },
+    },
+  };
+  const withPrinter = !printer ? {} : {
+    ...attachPaths(`${base}/sliced`, common, errors, true),
+    [`${base}/sliced/check`]: {
+      post: {
+        ...common,
+        summary: "Say that an admin looked through the sliced file",
+        parameters: [storyIdParam],
+        requestBody: body({ type: "object", required: ["sha256", "lookedThrough"], properties: { sha256: DIGEST, lookedThrough: { const: true } } }),
+        responses: {
+          "200": json("Checked.", { type: "object", properties: { sliced: SLICED_SCHEMA } }),
+          "400": errorResponse("It was not said."), ...refusal, ...errors,
+        },
+      },
+    },
+    "/api/operator/printer/ready": {
+      post: {
+        ...common,
+        summary: "Say that an admin found the plate clear and the printer ready",
+        description:
+          "All three, and when they looked: five minutes ago at most, and after the last start. It counts for one " +
+          "print, for half an hour from then, and starts nothing.",
+        requestBody: body({
+          type: "object",
+          required: ["plateEmpty", "resinReady", "tankReady", "confirmedAt"],
+          properties: {
+            plateEmpty: { const: true }, resinReady: { const: true }, tankReady: { const: true },
+            confirmedAt: { type: "string", format: "date-time", description: "With a time zone." },
+          },
+        }),
+        responses: {
+          "201": json("Confirmed.", {
+            type: "object",
+            properties: {
+              confirmation: {
+                type: "object",
+                properties: { by: { type: "string" }, at: { type: "string", format: "date-time" }, expiresAt: { type: "string", format: "date-time" } },
+              },
+            },
+          }),
+          "400": errorResponse("Something was not said, or they looked too long ago."),
+          "409": errorResponse("The printer is not idle, or has been started since they looked."),
+          "502": errorResponse("The printer did not answer."),
+          ...errors,
+        },
+      },
+    },
+    [`${base}/print`]: {
+      get: {
+        ...common,
+        summary: "How a start is going",
+        parameters: [storyIdParam],
+        responses: { "200": json("How it stands.", PRINT_STATE), "404": errorResponse("No such ticket."), ...errors },
+      },
+      post: {
+        ...common,
+        summary: "Start print",
+        description:
+          "On the same conditions as `POST /api/stories/{id}/print`. Under a `requestId` that was used before, the " +
+          "answer is that start, however it ended, and nothing is started.",
+        parameters: [storyIdParam],
+        requestBody: body({
+          type: "object",
+          required: ["sha256", "requestId"],
+          properties: {
+            sha256: { ...DIGEST, description: "The sliced file to start." },
+            requestId: { type: "string", pattern: "^[\\w-]{16,64}$", description: "A name for this one start, made by the caller. A UUID does." },
+          },
+        }),
+        responses: {
+          "202": json("Under way. Ask with GET how it goes.", PRINT_STATE),
+          "200": json("That start has ended. `start.state` says how.", PRINT_STATE),
+          "400": errorResponse("No file or no `requestId`."),
+          ...refusal, ...errors,
+        },
+      },
+    },
+    [`${base}/job`]: {
+      post: {
+        ...common,
+        summary: "Attach a print that was sent from outside the site",
+        description: "A record. The ticket does not move and the printer is not asked. The same one again is the same record.",
+        parameters: [storyIdParam],
+        requestBody: body(jsonSchema(PrintJobSchema)),
+        responses: { "201": json("Attached.", { type: "object", properties: { job: JOB_SCHEMA } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },
+      },
+    },
+    [`${base}/job/printing`]: {
+      post: {
+        ...common,
+        summary: "Move the ticket to Printing, if the printer is printing it",
+        description:
+          "The app asks the printer. It has to be printing that file under that task, as the first print since a live " +
+          "\"plate clear\", which this spends.",
+        parameters: [storyIdParam],
+        requestBody: task,
+        responses: { "200": json("It is.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
+      },
+    },
+    [`${base}/job/done`]: {
+      post: {
+        ...common,
+        summary: "Move the ticket to Done, if the printer finished it",
+        description:
+          "The app asks the printer. It has to say that this task, of that file, completed at its last layer. Works for " +
+          "a print started from the site too. **It means that the printer finished, not that the print is good.**",
+        parameters: [storyIdParam],
+        requestBody: task,
+        responses: { "200": json("It did.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
+      },
+    },
+    [`${base}/job/ended`]: {
+      post: {
+        ...common,
+        summary: "Note that a print failed or was cancelled",
+        description: "A person's word. The ticket stays `Printing`, and another print can be attached to it.",
+        parameters: [storyIdParam],
+        requestBody: body(jsonSchema(PrintNoteSchema)),
+        responses: { "200": json("Noted.", { type: "object", properties: { job: JOB_SCHEMA } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },
+      },
+    },
+  };
+
+  const person = { name: ON_BEHALF_OF_HEADER, in: "header", required: true, description: "The id of the admin who said so.", schema: { type: "string" } };
+  return {
+    "/api/operator/admins": {
+      get: {
+        ...common,
+        summary: "Whom a tool can act for",
+        responses: {
+          "200": json("The active admins.", {
+            type: "object",
+            properties: { admins: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, email: { type: "string" } } } } },
+          }),
+          "401": errors["401"], "500": errors["500"],
+        },
+      },
+    },
+    ...Object.fromEntries(Object.entries({ ...everywhere, ...withPrinter }).map(([path, item]) => [path, { parameters: [person], ...item }])),
   };
 }
 
@@ -1186,6 +1407,7 @@ export async function buildOpenApiDocument() {
 
   const authHalf = await authPaths();
   const helper = requestToken() !== null;
+  const operator = operatorToken() !== null;
 
   return {
     openapi: "3.1.0",
@@ -1227,6 +1449,9 @@ export async function buildOpenApiDocument() {
       ...(printerConfigured()
         ? [{ name: "printer", description: "Sliced files, and starting them on the printer. Admins only." }]
         : []),
+      ...(operator
+        ? [{ name: "operator", description: "For the owner's own tool, with the operator token and in an admin's name. A session does nothing here." }]
+        : []),
       { name: "service", description: "Liveness, and this document." },
       ...authHalf.tags,
     ],
@@ -1254,6 +1479,16 @@ export async function buildOpenApiDocument() {
                 in: "header",
                 name: REQUEST_TOKEN_HEADER,
                 description: "`REQUEST_TOKEN` from this deployment's environment. Works under `/api/helper` and nowhere else.",
+              },
+            }
+          : {}),
+        ...(operator
+          ? {
+              operatorToken: {
+                type: "apiKey",
+                in: "header",
+                name: OPERATOR_TOKEN_HEADER,
+                description: "`OPERATOR_TOKEN` from this deployment's environment. Works under `/api/operator` and nowhere else.",
               },
             }
           : {}),
@@ -2433,6 +2668,7 @@ export async function buildOpenApiDocument() {
 
       ...(helper ? helperPaths() : {}),
       ...(printerConfigured() ? printerPaths(helper) : {}),
+      ...(operator ? operatorPaths(printerConfigured()) : {}),
       ...authHalf.paths,
     },
   };

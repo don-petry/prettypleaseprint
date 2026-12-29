@@ -393,6 +393,7 @@ model Story {
   notifications Notification[]
   slicedFiles   SlicedFile[]
   printStarts   PrintStart[]
+  printJobs     PrintJob[]
 
   @@index([uploaderId])
   @@index([status])
@@ -472,6 +473,7 @@ model PrinterConfirmation {
   spentAt      DateTime?
 
   start PrintStart?
+  job   PrintJob?
 
   @@index([createdAt])
   @@map("printerConfirmation")
@@ -508,8 +510,12 @@ model PrintStart {
   confirmationId String?              @unique
   confirmation   PrinterConfirmation? @relation(fields: [confirmationId], references: [id], onDelete: Restrict)
 
-  byId   String
-  byName String
+  byId        String
+  byName      String
+  /// A tool of theirs asked for it, with the operator token.
+  viaOperator Boolean @default(false)
+  /// The caller's own name for this start, so asking twice is one start.
+  requestId   String? @unique
 
   state  PrintStartState @default(sending)
   reason String?
@@ -529,8 +535,64 @@ model PrintStart {
   createdAt   DateTime  @default(now())
   endedAt     DateTime?
 
+  job PrintJob?
+
   @@index([storyId])
   @@map("printStart")
+}
+
+enum PrintJobState {
+  /// Somebody's word that this file was sent to the printer for the ticket.
+  attached
+  /// The printer reported it printing.
+  printing
+  /// The printer reported it complete, at its last layer. Not that it is good.
+  finished
+  /// These two are a person's word, and `note` is what they said.
+  failed
+  cancelled
+  /// Another took its place before it was seen to print.
+  replaced
+}
+
+/// One print at the printer, by the printer's id for it. See
+/// src/lib/print-job.ts. For a print sent from outside the site it is made
+/// when a tool attaches it. For one started from the site, whose print is on
+/// `PrintStart` until then, it is made when that ends.
+model PrintJob {
+  id      String @id @default(cuid())
+  storyId Int
+  story   Story  @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  /// The printer's own.
+  taskId      String @unique
+  /// As the printer calls it, without a path.
+  filename    String
+  modelSha256 String
+  /// Of the sliced file. The printer does not repeat it, so it is only kept.
+  sha256      String
+  /// Layers, and what else was said of the slice.
+  about       Json
+
+  byId   String
+  byName String
+
+  state          PrintJobState         @default(attached)
+  /// What it was started on: one of these two, before it counts as printing.
+  confirmationId String?               @unique
+  confirmation   PrinterConfirmation?  @relation(fields: [confirmationId], references: [id], onDelete: Restrict)
+  startId        String?               @unique
+  start          PrintStart?           @relation(fields: [startId], references: [id], onDelete: Cascade)
+  printerId      String?
+
+  createdAt  DateTime  @default(now())
+  printingAt DateTime?
+  endedAt    DateTime?
+  lastLayer  Int?
+  note       String?
+
+  @@index([storyId])
+  @@map("printJob")
 }
 
 /// A model an admin has checked and put in the library, for anyone signed in to

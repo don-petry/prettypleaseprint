@@ -32,21 +32,26 @@ export const REQUEST_TOKEN_HEADER = "x-request-token";
  * can carry. The value is never quoted, because this ends up in a log.
  */
 export function requestToken(env: Record<string, string | undefined> = process.env): string | null {
-  const value = env.REQUEST_TOKEN;
+  return tokenFrom("REQUEST_TOKEN", env);
+}
+
+/** The same for either token (`src/lib/operator-token.ts` has the other). */
+export function tokenFrom(name: "REQUEST_TOKEN" | "OPERATOR_TOKEN", env: Record<string, string | undefined>): string | null {
+  const value = env[name];
   if (value === undefined || value === "") return null;
   if (!/^[\x21-\x7e]+$/.test(value)) {
-    throw new Error("REQUEST_TOKEN contains a space, a line break or another character no token has.");
+    throw new Error(`${name} contains a space, a line break or another character no token has.`);
   }
   if (value.length < MIN_LENGTH) {
     throw new Error(
-      `REQUEST_TOKEN is shorter than ${MIN_LENGTH} characters. Make one with: openssl rand -hex 32`,
+      `${name} is shorter than ${MIN_LENGTH} characters. Make one with: openssl rand -hex 32`,
     );
   }
   return value;
 }
 
 /** Hashed first, so neither the contents nor the length shows in the timing. */
-export function isRequestToken(token: string, presented: string | null): boolean {
+export function isToken(token: string, presented: string | null): boolean {
   const digest = (s: string) => createHash("sha256").update(s).digest();
   return presented !== null && timingSafeEqual(digest(token), digest(presented));
 }

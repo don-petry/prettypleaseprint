@@ -83,6 +83,13 @@ export type AuditAction =
   | "print.unknown"
   | "print.called_off"
   | "print.closed"
+  // prints seen at the printer, and what the operator token was refused
+  | "print.attached"
+  | "print.seen"
+  | "print.finished"
+  | "print.failed"
+  | "print.cancelled"
+  | "operator.refused"
   // benefits (the owner-managed tip catalogue)
   | "benefit.created"
   | "benefit.updated"
@@ -100,7 +107,7 @@ function clientIp(h: Headers): string | null {
 
 type RecordInput = {
   action: AuditAction;
-  actor?: Actor | RequestToken | { id: string; email: string } | null;
+  actor?: Actor | RequestToken | { id: string | null; email: string } | null;
   subject?: string | null;
   detail?: Record<string, unknown> | null;
 };
@@ -127,7 +134,10 @@ export async function auditRow(input: RecordInput) {
     subject: input.subject ?? null,
     ip,
     userAgent,
-    detail: (input.detail ?? undefined) as never,
+    // Under `via`, that a person's tool did it and not they themselves.
+    detail: (input.actor && "via" in input.actor && input.actor.via
+      ? { ...input.detail, via: input.actor.via }
+      : input.detail ?? undefined) as never,
   };
 }
 

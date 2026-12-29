@@ -61,6 +61,8 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
       "printer.confirmed", "printer.confirmation_cancelled",
       "print.requested", "print.refused", "print.commanded", "print.started",
       "print.unknown", "print.called_off", "print.closed",
+      "print.attached", "print.seen", "print.finished", "print.failed", "print.cancelled",
+      "operator.refused",
     ],
   },
   // What the owner changed about the instance itself (#104).
@@ -217,7 +219,7 @@ export default async function AuditPage({
 
 /** The few fields worth showing inline; the rest stay in the database. */
 function Detail({ detail, t }: { detail: Record<string, unknown>; t: SettingsTranslator }) {
-  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role", "version", "note"];
+  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role", "version", "note", "via"];
   const shown = interesting
     .filter((k) => detail[k] != null)
     .map((k) => `${k}: ${String(detail[k])}`);

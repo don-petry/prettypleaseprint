@@ -14,7 +14,19 @@ export type Actor = {
   email: string;
   initials: string;
   role: "client" | "admin";
+  /**
+   * Set when it was not them but a tool of theirs, acting on their word with
+   * the operator token (`src/lib/operator.ts`). It gives no right and takes
+   * none away. It is for the record.
+   */
+  via?: typeof OPERATOR_TOKEN_NAME;
 };
+
+/** What the audit log calls the operator token. */
+export const OPERATOR_TOKEN_NAME = "operator token";
+
+/** Their name as it is kept beside something they did, and how if not by hand. */
+export const signature = ({ name, via }: Pick<Actor, "name" | "via">) => (via ? `${name} (${via})` : name);
 
 /**
  * What `REQUEST_TOKEN` acts as (`src/lib/request-token.ts`): not a person.
