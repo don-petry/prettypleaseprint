@@ -11,6 +11,7 @@ import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
 import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema, LibraryReplacementSchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
+import { printerConfigured } from "@/lib/printer-address";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
 /**
@@ -787,6 +788,338 @@ function helperPaths() {
   };
 }
 
+const SLICED_SCHEMA = {
+  type: ["object", "null"],
+  description: "The sliced file on the ticket. Null when there is none.",
+  properties: {
+    filename: { type: "string" },
+    size: { type: "integer" },
+    sha256: DIGEST,
+    modelSha256: { ...DIGEST, description: "The model it was sliced from." },
+    outOfDate: { type: "boolean", description: "The ticket's model is another one now, so this cannot be started." },
+    printerFilename: { type: "string", description: "What the printer is told it is called." },
+    about: { type: "object", description: "What the file says of itself: screen, layers, exposure, time, resin, profile." },
+    sentBy: { type: "string" },
+    sentAt: { type: "string", format: "date-time" },
+    checked: {
+      type: ["object", "null"],
+      description: "Which admin looked through it, and when. A new file is unchecked.",
+      properties: { at: { type: "string", format: "date-time" }, by: { type: "string" } },
+    },
+  },
+};
+
+/**
+ * Attaching a sliced file: the same two paths for an admin and, under
+ * /api/helper, for the request token.
+ */
+function attachPaths(base: string, common: Record<string, unknown>, errors: Record<string, unknown>, token: boolean) {
+  const upload = {
+    type: ["object", "null"],
+    description: "The upload to go on with, from `received`.",
+    properties: {
+      id: { type: "string" },
+      filename: { type: "string" },
+      size: { type: "integer" },
+      received: { type: "integer", description: "How many bytes have arrived. The next piece starts here." },
+      pieceBytes: { type: "integer", description: "The most one piece may be." },
+    },
+  };
+  const opened = { type: "object", properties: { upload, sliced: SLICED_SCHEMA } };
+  const uploadIdParam = { name: "uploadId", in: "path", required: true, schema: { type: "string" } };
+  return {
+    [base]: {
+      get: {
+        ...common,
+        summary: "The sliced file on a ticket",
+        description: "And what one has to be sliced from: `modelSha256` is the digest of the ticket's model as it is stored now.",
+        parameters: [storyIdParam],
+        responses: {
+          "200": json("How it stands.", {
+            type: "object",
+            properties: {
+              ref: { type: "string" },
+              status: { type: "string" },
+              modelSha256: DIGEST,
+              maxBytes: { type: "integer" },
+              pieceBytes: { type: "integer" },
+              sliced: SLICED_SCHEMA,
+              upload,
+            },
+          }),
+          "404": errorResponse("No such ticket."),
+          ...errors,
+        },
+      },
+      post: {
+        ...common,
+        summary: "Attach a sliced file: open the upload",
+        description:
+          "A `.goo` file (V3.0) for an accepted ticket. It is sent in pieces: open the upload here, `PUT` each " +
+          "piece in order, then `POST` to the upload to finish it. The same file again is answered with the upload " +
+          "to go on with, or `200` with the file when it is already there.",
+        parameters: [storyIdParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["filename", "size", "modelSha256", ...(token ? ["sha256"] : [])],
+                properties: {
+                  filename: { type: "string", description: "Ends in .goo. Shown to admins, never sent to the printer." },
+                  size: { type: "integer", minimum: 1 },
+                  modelSha256: { ...DIGEST, description: "The model it was sliced from, which must be the ticket's." },
+                  sha256: { ...DIGEST, description: "Of the whole sliced file. Checked when the upload is finished." },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json("The upload to send to.", opened),
+          "200": json("This very file is already attached.", opened),
+          "400": errorResponse("A field did not parse."),
+          "404": errorResponse("No such ticket."),
+          "409": errorResponse("The ticket is not accepted, or that is not its model."),
+          "413": errorResponse("Larger than a sliced file may be."),
+          "507": errorResponse("Sliced files take all the room they may have."),
+          ...errors,
+        },
+      },
+    },
+    [`${base}/uploads/{uploadId}`]: {
+      put: {
+        ...common,
+        summary: "Send a piece",
+        parameters: [
+          storyIdParam, uploadIdParam,
+          { name: "offset", in: "query", required: true, description: "Where this piece starts: `received` so far.", schema: { type: "integer", minimum: 0 } },
+        ],
+        requestBody: {
+          required: true,
+          content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+        },
+        responses: {
+          "200": json("It arrived.", { type: "object", properties: { received: { type: "integer" } } }),
+          "400": errorResponse("Empty, or more than the size the upload was opened with."),
+          "404": errorResponse("No such upload."),
+          "409": json("It does not start where the last one ended. Go on from `received`.", {
+            type: "object", properties: { error: { type: "string" }, received: { type: "integer" } },
+          }),
+          "413": errorResponse("Larger than a piece may be."),
+          ...errors,
+        },
+      },
+      post: {
+        ...common,
+        summary: "Finish the upload",
+        description:
+          "Checks the digest and reads the file from its header to its end. It then takes the place of the one " +
+          "before, and an admin has to check it before it can be started.",
+        parameters: [storyIdParam, uploadIdParam],
+        responses: {
+          "200": json("The attached file.", { type: "object", properties: { sliced: SLICED_SCHEMA } }),
+          "404": errorResponse("No such upload."),
+          "409": errorResponse("Not all of it has arrived, or the ticket has moved on."),
+          "422": errorResponse("Not the file that was announced, or not a whole V3.0 `.goo` file. It was removed."),
+          ...errors,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Starting prints. Described only where `PRINTER_ADDRESS` is set: elsewhere
+ * these answer 404, and so should the document.
+ */
+function printerPaths(helper: boolean) {
+  const common = { tags: ["printer"] };
+  const errors = {
+    "401": COMMON_ERRORS["401"],
+    "403": errorResponse("Admins only."),
+    "500": COMMON_ERRORS["500"],
+  };
+  const state = {
+    type: "object",
+    properties: {
+      start: {
+        type: ["object", "null"],
+        description: "The ticket's newest start.",
+        properties: {
+          state: {
+            type: "string",
+            enum: ["sending", "commanding", "unknown", "printing", "failed", "cancelled", "closed"],
+            description:
+              "`unknown`: the printer was told to start and never answered. It is not told again; asking here has the " +
+              "app look at the printer, and an admin can close it.",
+          },
+          reason: { type: ["string", "null"] },
+          by: { type: "string" },
+          sentBytes: { type: "integer" },
+          totalBytes: { type: "integer" },
+          at: { type: "string", format: "date-time" },
+          endedAt: { type: ["string", "null"], format: "date-time" },
+        },
+      },
+      waitingFor: {
+        type: ["object", "null"],
+        description: "Another ticket whose start has to end first.",
+        properties: { id: { type: "integer" }, ref: { type: "string" } },
+      },
+      confirmation: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          reason: { type: "string", description: "Why there is none that counts." },
+          by: { type: "string" },
+          at: { type: "string", format: "date-time" },
+          expiresAt: { type: "string", format: "date-time" },
+        },
+      },
+    },
+  };
+  const helperErrors = { "401": errorResponse("No request token, or the wrong one."), "500": COMMON_ERRORS["500"] };
+  return {
+    ...attachPaths("/api/stories/{id}/sliced", common, errors, false),
+    ...(helper
+      ? attachPaths("/api/helper/requests/{id}/sliced", { tags: ["helper"], security: [{ requestToken: [] }] }, helperErrors, true)
+      : {}),
+    "/api/stories/{id}/sliced/check": {
+      post: {
+        ...common,
+        summary: "Say that the sliced file is right",
+        parameters: [storyIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", required: ["sha256"], properties: { sha256: DIGEST } } } },
+        },
+        responses: {
+          "200": json("Checked.", { type: "object", properties: { sliced: SLICED_SCHEMA } }),
+          "409": errorResponse("Another file than the one named, or the model has changed."),
+          ...errors,
+        },
+      },
+    },
+    "/api/stories/{id}/sliced/file": {
+      get: {
+        ...common,
+        summary: "Download the sliced file",
+        parameters: [storyIdParam],
+        responses: {
+          "200": {
+            description: "The file, as an attachment.",
+            content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+          },
+          "404": errorResponse("None on this ticket."),
+          ...errors,
+        },
+      },
+    },
+    "/api/stories/{id}/sliced/picture": {
+      get: {
+        ...common,
+        summary: "The picture its slicer put in it",
+        parameters: [storyIdParam],
+        responses: {
+          "200": { description: "A PNG.", content: { "image/png": { schema: { type: "string", format: "binary" } } } },
+          "404": errorResponse("None on this ticket."),
+          ...errors,
+        },
+      },
+    },
+    "/api/printer/ready": {
+      post: {
+        ...common,
+        summary: "Plate clear, printer ready",
+        description:
+          "Said by an admin standing at the printer, which has to be idle and without an error. It counts for one " +
+          "start, for half an hour, and until the printer is seen to have printed.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["plateEmpty", "resinReady", "tankReady"],
+                properties: { plateEmpty: { const: true }, resinReady: { const: true }, tankReady: { const: true } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json("Confirmed.", {
+            type: "object",
+            properties: {
+              confirmation: {
+                type: "object",
+                properties: { by: { type: "string" }, at: { type: "string", format: "date-time" }, expiresAt: { type: "string", format: "date-time" } },
+              },
+            },
+          }),
+          "400": errorResponse("Not all three were said."),
+          "409": errorResponse("The printer is not idle, or a print is being started."),
+          "502": errorResponse("The printer did not answer."),
+          ...errors,
+        },
+      },
+    },
+    "/api/stories/{id}/print": {
+      get: {
+        ...common,
+        summary: "How a start is going",
+        parameters: [storyIdParam],
+        responses: { "200": json("How it stands.", state), "404": errorResponse("No such ticket."), ...errors },
+      },
+      post: {
+        ...common,
+        summary: "Start print",
+        description:
+          "Refused, with the reason, unless the ticket is accepted, its sliced file fits the model and is checked, " +
+          "somebody has confirmed the plate, and the printer answers, is idle and has no error. All of it is looked " +
+          "at again when the file has been sent, just before the printer is told to start, which happens once.",
+        parameters: [storyIdParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["sha256"],
+                properties: { sha256: { ...DIGEST, description: "The sliced file to start." } },
+              },
+            },
+          },
+        },
+        responses: {
+          "202": json("Under way. Ask with GET how it goes.", state),
+          "404": errorResponse("No such ticket."),
+          "409": errorResponse("Why it was not started."),
+          ...errors,
+        },
+      },
+    },
+    "/api/stories/{id}/print/cancel": {
+      post: {
+        ...common,
+        summary: "Call off a start whose file is still being sent",
+        parameters: [storyIdParam],
+        responses: { "200": json("Called off.", state), "409": errorResponse("Nothing is being sent."), ...errors },
+      },
+    },
+    "/api/stories/{id}/print/close": {
+      post: {
+        ...common,
+        summary: "Close a start the printer never answered",
+        description: "For an admin who has been to look at the printer. Until then no other start is possible.",
+        parameters: [storyIdParam],
+        responses: { "200": json("Closed.", state), "409": errorResponse("There is no such start."), ...errors },
+      },
+    },
+  };
+}
+
 /**
  * Better Auth's half, re-based.
  *
@@ -890,6 +1223,9 @@ export async function buildOpenApiDocument() {
       { name: "files", description: "Uploading or importing a model, and fetching its bytes." },
       ...(helper
         ? [{ name: "helper", description: "For the owner's own script, with the request token. A session does nothing here." }]
+        : []),
+      ...(printerConfigured()
+        ? [{ name: "printer", description: "Sliced files, and starting them on the printer. Admins only." }]
         : []),
       { name: "service", description: "Liveness, and this document." },
       ...authHalf.tags,
@@ -2096,6 +2432,7 @@ export async function buildOpenApiDocument() {
       },
 
       ...(helper ? helperPaths() : {}),
+      ...(printerConfigured() ? printerPaths(helper) : {}),
       ...authHalf.paths,
     },
   };

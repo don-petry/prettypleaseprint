@@ -48,6 +48,7 @@
     "verify:library": "tsx scripts/verify-library.ts",
     "verify:search": "tsx scripts/verify-search.ts",
     "verify:helper": "tsx scripts/verify-helper.ts",
+    "verify:printer": "tsx scripts/verify-printer.ts",
     "verify:api": "tsx scripts/verify-api.ts",
     "vendor:swagger": "tsx scripts/vendor-swagger.ts",
     "remeasure:volumes": "tsx scripts/remeasure-volumes.ts",

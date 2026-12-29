@@ -9,6 +9,7 @@ import { CLIENT_GROUPS } from "@/i18n/client-groups";
 import { bytesVoice, getClientMessages, relativeTimeVoice } from "@/i18n/server";
 import { changeStoryPriority } from "@/app/actions/stories";
 import { formatBytes } from "@/lib/models";
+import { printerConfigured } from "@/lib/printer-address";
 import { trustedSourceLink } from "@/lib/import-source";
 import { VIEWER_MAX_BYTES } from "@/lib/upload-limits";
 import { AppHeader } from "@/components/app-header";
@@ -20,6 +21,7 @@ import { ModelTooLarge } from "@/components/model-too-large";
 import { OpenInSlicer, SLICER_NAME } from "@/components/open-in-slicer";
 import { FitWarning } from "@/components/fit-warning";
 import { MeshNote } from "@/components/mesh-note";
+import { PrintPanel } from "@/components/print-panel";
 import { ResinEstimate } from "@/components/resin-estimate";
 import { DownloadModel } from "@/components/download-model";
 import { Toast } from "@/components/toast";
@@ -48,9 +50,9 @@ export default async function StoryPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ sent?: string; toast?: string; error?: string }>;
+  searchParams: Promise<{ sent?: string; toast?: string; error?: string; printError?: string }>;
 }) {
-  const [{ id }, { sent, toast, error }] = await Promise.all([params, searchParams]);
+  const [{ id }, { sent, toast, error, printError }] = await Promise.all([params, searchParams]);
   const storyId = Number(id);
   if (!Number.isInteger(storyId)) notFound();
 
@@ -397,6 +399,10 @@ export default async function StoryPage({
                   {ownerWords("addToLibrary")}
                 </Link>
               </section>
+            )}
+
+            {user.role === "admin" && printerConfigured() && (
+              <PrintPanel user={user} story={story} error={printError} />
             )}
           </div>
         </div>

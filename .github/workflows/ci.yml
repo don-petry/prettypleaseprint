@@ -207,6 +207,13 @@ jobs:
       # can do with it, and that it can do nothing else anywhere else.
       - name: The request token, and what it cannot do
         run: npm run verify:helper
+      # Starting a print, against a stand-in printer that counts what it is told:
+      # not once for every reason there is not to, and never twice.
+      # In a browser too, from the file to the ticket saying that it prints.
+      - name: Start a print on the printer
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run verify:printer
       # The owner's settings page: the environment wins and locks its field
       # (this stack pins PASSKEY_RP_NAME, so that is the locked one; import
       # and the mail name go through the settings row), a save needs a fresh

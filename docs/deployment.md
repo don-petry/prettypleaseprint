@@ -1065,6 +1065,80 @@ under `/api/helper`; [the API](api.md#the-request-token) lists them.
   on it. It is not on the **Settings** page, so an admin's session is not enough
   to read or change it.
 
+### Starting prints from a ticket
+
+Off by default. With the address of a resin printer that speaks SDCP V3, the
+protocol of ELEGOO's networked printers, admins can start an accepted ticket's
+print from the ticket:
+
+```sh
+PRINTER_ADDRESS="192.168.1.50"
+```
+
+An IP address or a name, and nothing else: the ports are the protocol's own
+(TCP 3030, and UDP 3000 to ask who is there). It must be a private address, or a
+name that resolves to one, because SDCP has no password and no encryption.
+Anything else stops the app with a log line that names the variable. Give the
+printer a fixed address in your router. The app container has to reach it.
+
+Then, on an accepted ticket, an admin
+
+1. **attaches the sliced file** and, after looking through it, says that it is
+   right. A script can attach one too, with [the request
+   token](api.md#attaching-a-sliced-file), and can do nothing else here;
+2. **says at the printer that it is ready**: the plate is empty, there is enough
+   of the right resin, and the tank is clean. That counts for one start and for
+   30 minutes;
+3. **presses Start print**, and yes to the file's name.
+
+The file is sent, which can take minutes, and the printer checks it. Then
+everything is looked at again and the printer is told to start. The ticket moves
+to Printing when the printer reports that file printing.
+
+**An idle printer is not a clear one, and it cannot tell you.** Know this before
+you switch it on:
+
+- **Nothing here can see the plate.** SDCP has no sensor for a print still on
+  it, for cured resin in the tank or for how much resin is left. Starting onto
+  any of these can break the screen or the film. Somebody has to look, every
+  time.
+- **A print since the confirmation cancels it, as far as the printer tells.**
+  The app compares the printer's list of prints, the last print's id and the
+  count of film lifts with how they were. That covers a print started at the
+  printer's own screen on the printers whose traffic is on record. The protocol
+  does not promise it, and an exposure test, a tank cleaning or a tool left on
+  the plate shows in none of them. So confirm last, and again after touching the
+  printer.
+- **If the answer is lost, look at the printer.** The ticket then says that it is
+  not known whether it started. Nothing is sent again. The app goes on asking the
+  printer while the ticket is open, and an admin can close it after looking. No
+  other start is possible until one of the two.
+- **Once it prints, this app does not stop it.** Pausing and stopping are done at
+  the printer.
+- **Sending takes a while.** A real printer took about 2 MB a second, so 100 MB is
+  a minute or so, and more on weak wifi. If the 30 minutes run out meanwhile,
+  nothing is started. Confirm and press again then: a file the printer already
+  has is not sent twice.
+
+What it keeps: a sliced file is 512 MB at most and all of them 4 GB together,
+under `sliced/` beside the models. One is removed when it is replaced or its
+ticket is withdrawn. Others go the next time a ticket moves along or an upload is
+opened, as there is no timer: those whose ticket has left the printer, those
+older than 30 days, and uploads nobody finished within a day. Files on the
+printer itself are never removed: they are called `PPP-…goo`, and clearing them
+out is done there.
+
+Only `.goo` files of version 3.0 are taken, because that is the layout ELEGOO has
+published and the app reads a file to its end before accepting it. Files go up in
+pieces of 8 MB, so the limits of a proxy or a
+[tunnel](#cloudflare-refuses-the-upload-before-the-app-sees-it) are not in the
+way.
+
+To switch it off, unset it and restart. Nothing of it is left on a ticket, and
+what is stored comes back with it. A file on its way to the printer when the app
+restarts is given up, and nothing is started. The migration only adds tables, so
+the previous image runs on top of it.
+
 ### The owner's settings
 
 A few things are not worth an edit to `.env.docker` and a restart, so the

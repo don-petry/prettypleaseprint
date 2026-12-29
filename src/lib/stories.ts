@@ -9,12 +9,14 @@ import { notify, notifyAdmins, printerName } from "@/lib/authz";
 import {
   AuthzError,
   FLOW,
+  START_UNDER_WAY,
   assertTransition,
   nextStatus,
   storyRef,
   storyScope,
   type Actor,
 } from "@/lib/scope";
+import { discardSliced, sweepSliced } from "@/lib/sliced-retention";
 import { copyModel, deleteModel, storageKeyFor } from "@/lib/storage";
 import { extensionOf } from "@/lib/models";
 import { availableSelection } from "@/lib/catalog-data";
@@ -397,6 +399,8 @@ export async function advanceStory(actor: Actor, id: number) {
   }
 
   await db.story.update({ where: { id: story.id }, data: { status: next } });
+  // It may have left the printer, and its sliced file with it.
+  await sweepSliced().catch((error) => console.error("[sliced] not swept", error));
 
   await notify({
     recipientId: story.uploaderId,
@@ -609,7 +613,18 @@ export async function withdrawStory(actor: Actor, id: number) {
 
   const ref = storyRef(story.id);
 
-  await db.story.delete({ where: { id: story.id } });
+  const sliced = await db.$transaction(async (tx) => {
+    // Under the lock the command to start a print takes, so a ticket is not
+    // taken away from under a print that is just beginning.
+    await tx.$queryRaw`SELECT "id" FROM "story" WHERE "id" = ${story.id} FOR UPDATE`;
+    if (await tx.printStart.count({ where: { storyId: story.id, state: { in: [...START_UNDER_WAY] } } })) {
+      throw problem(409, `${ref} is being started on the printer. Ask ${await printerName()} instead.`);
+    }
+    const files = await tx.slicedFile.findMany({ where: { storyId: story.id, removedAt: null }, select: { storageKey: true } });
+    await tx.story.delete({ where: { id: story.id } });
+    return files;
+  });
+  await Promise.all(sliced.map((file) => discardSliced(file.storageKey)));
 
   // After the row is gone, so a failure here cannot leave a story pointing at
   // an object that is not there. The reverse would be worse: an orphaned

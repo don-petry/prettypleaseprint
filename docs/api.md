@@ -76,6 +76,10 @@ none of these.
 | `POST` | `/api/import/files` | What a link to a model offers: the model and its printable files. `501` unless the instance imports. |
 | `POST` | `/api/import` | Open a request from one of those files instead of an upload. |
 | `GET` | `/api/models/{id}` | The model's bytes. |
+| `GET` `POST` | `/api/stories/{id}/sliced` | The sliced file on a ticket, and [attaching one](#attaching-a-sliced-file); `/uploads/{uploadId}`, `/check`, `/file` and `/picture` go with it. *Admins, where there is a printer*, as are the next three. |
+| `POST` | `/api/printer/ready` | "Plate clear, printer ready": `{ "plateEmpty": true, "resinReady": true, "tankReady": true }`. For one start, for 30 minutes. |
+| `POST` | `/api/stories/{id}/print` | Start the sliced file named by `sha256`. `202`; `GET` says how it goes, and `409` why not. |
+| `POST` | `/api/stories/{id}/print/cancel`, `/close` | Call off one that is still being sent; close one the printer never answered. |
 | `GET` | `/api/library` | The shared library, newest first. `?q=` searches titles; `?retired=true` finds an admin the retired ones. |
 | `POST` | `/api/library` | Add a model: multipart with a file, or JSON with a `storyId` whose file to copy. *Admins.* |
 | `GET` | `/api/library/{id}` | One entry. An admin also gets `file.mesh`, as on a ticket: how many edges are open, shared by more than two triangles or flipped; and `sha256`, `version` and `versions`, as under [the request token](#replacing-a-file). |
@@ -196,7 +200,7 @@ curl -s https://print.example/api/helper/requests \
   -d '{"personId":"…","libraryId":7,"material":"PETG","colorName":"Slate","quantity":1,"tip":"A beer"}'
 ```
 
-There is no endpoint here to approve, move, decline, flag, withdraw, comment,
+There is no endpoint here to approve, start, move, decline, flag, withdraw, comment,
 retire, put an earlier file back, invite or download, and an entry somebody else
 added is `403`. The audit trail names the token, and who the
 request was for; the admins are told it was added for that person, and the
@@ -225,6 +229,50 @@ curl -s -X PUT https://print.example/api/helper/library/7/model \
 - **`note` is one line** of at most 200 characters on what changed.
 - **The file it already has** is a `200` with the entry as it is. No version is
   made and the note is not kept.
+
+### Attaching a sliced file
+
+Only where the instance has a printer
+([Starting prints from a ticket](deployment.md#starting-prints-from-a-ticket));
+`404` elsewhere. For a script that slices accepted requests: it can attach the
+result, and an admin still has to check it, confirm the printer and press start.
+There is no endpoint for the token to do any of those.
+
+| | | |
+| --- | --- | --- |
+| `GET` | `/api/helper/requests/{id}/sliced` | `{ ref, status, modelSha256, maxBytes, pieceBytes, sliced, upload }`. `modelSha256` is the ticket's model as it is stored now. `sliced` is what is attached, with `outOfDate` when the model has changed since. `upload` is an unfinished one. |
+| `POST` | `/api/helper/requests/{id}/sliced` | Open an upload: `filename`, `size`, `modelSha256` (what you sliced) and `sha256` (of the sliced file). `201` with `{ upload: { id, received, pieceBytes, … } }`. The same file again gives the same upload, to go on from `received`, or `200` with `upload: null` when it is attached already. |
+| `PUT` | `…/sliced/uploads/{uploadId}?offset=N` | The next piece, as the raw body: at most `pieceBytes` (8 MB), starting where the last one ended. `{ received }`. |
+| `POST` | `…/sliced/uploads/{uploadId}` | All of it is there. `{ sliced }`. |
+
+```bash
+api=https://print.example/api/helper/requests/4/sliced
+auth="x-request-token: $REQUEST_TOKEN"
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+up=$(curl -sf "$api" -H "$auth" -H 'content-type: application/json' -d "{
+  \"filename\": \"part.goo\", \"size\": $(wc -c <part.goo),
+  \"modelSha256\": \"$(sha part.stl)\", \"sha256\": \"$(sha part.goo)\" }")
+id=$(jq -r '.upload.id // empty' <<<"$up")          # empty: attached already
+if [ -n "$id" ]; then
+  at=$(jq .upload.received <<<"$up"); piece=$(jq .upload.pieceBytes <<<"$up"); size=$(jq .upload.size <<<"$up")
+  while [ "$at" -lt "$size" ]; do
+    at=$(tail -c +$((at + 1)) part.goo | head -c "$piece" |
+      curl -sf -X PUT "$api/uploads/$id?offset=$at" -H "$auth" --data-binary @- | jq .received) || exit 1
+  done
+  curl -sf -X POST "$api/uploads/$id" -H "$auth"
+fi
+```
+
+- **`modelSha256` is the file you sliced.** Hash the one you had, not what `GET`
+  says: if the ticket has another model by now, the answer is `409`.
+- **A piece out of step** is `409` with `received`, which is where to go on. That
+  is also how to find out whether a piece arrived when its answer did not.
+- **The file is read to its end when you finish.** `422` if it is not the file
+  you announced, or not a whole `.goo` of version 3.0, and it is removed.
+- **A new file takes the place of the one before**, unchecked. `409` unless the
+  ticket is `Accepted`, and while its print is being started. `507` when sliced
+  files take all the room they may.
 
 ## Errors
 

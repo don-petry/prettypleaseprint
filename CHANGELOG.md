@@ -112,6 +112,20 @@ Notable changes. Every entry names a released version; deployments pin
   are told it was added for that person, and the person is told too. Off unless
   set; a shorter one stops the app with a log line that says so. No migration.
   See [A token for your own script](docs/deployment.md#a-token-for-your-own-script).
+- **Start a print from its ticket.** Set `PRINTER_ADDRESS` to a resin printer
+  that speaks SDCP V3, and an accepted ticket gets a panel for admins: attach
+  the sliced `.goo` file, say that you checked it, say at the printer that the
+  plate is clear, and press **Start print**. The app sends the file, looks at
+  everything again and tells the printer to start, once. The ticket moves to
+  Printing when the printer says that it prints. It is refused, with the
+  reason, if the model has changed, the printer is busy, paused, in error or
+  silent, the file is for another screen, or nobody has looked at the plate in
+  the last half hour or since the last print. If the printer does not answer,
+  the ticket says that it is not known and nothing is sent again. The request
+  token may attach a sliced file and no more. Off unless set. One additive
+  migration; the previous image runs on top of it. **Read what it cannot see
+  before switching it on**:
+  [Starting prints from a ticket](docs/deployment.md#starting-prints-from-a-ticket).
 - **A better file for a model that is already in the library.** An admin can
   replace an entry's file on its page, with one line on what changed. The entry
   keeps its number and its links, and its picture, size and surface notes come

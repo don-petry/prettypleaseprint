@@ -337,3 +337,19 @@ async function encode(shades: Uint8Array): Promise<Uint8Array> {
     chunk("IEND", new Uint8Array(0)),
   ]);
 }
+
+/** Square and in full colour: the picture a sliced file carries (src/lib/goo.ts). */
+export async function encodeRgb(side: number, rgb: Buffer): Promise<Uint8Array> {
+  const rows = Buffer.alloc((side * 3 + 1) * side); // led by filter 0, as above
+  for (let y = 0; y < side; y++) rgb.copy(rows, y * (side * 3 + 1) + 1, y * side * 3, (y + 1) * side * 3);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(side, 0);
+  header.writeUInt32BE(side, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", await promisify(deflate)(rows)),
+    chunk("IEND", new Uint8Array(0)),
+  ]);
+}

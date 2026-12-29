@@ -33,6 +33,10 @@ services:
       # Off unless a deployment sets it. `verify:helper` has the same value, and
       # looks at an app without one by itself.
       REQUEST_TOKEN: stand-in-for-a-request-token-0123456789
+      # Off as well, unless a deployment has a printer to start prints on. This
+      # one is the stand-in below, and wins over .env.docker, so no suite can
+      # ever talk to a real printer.
+      PRINTER_ADDRESS: printer-stub
       # Pinned, so `verify:settings` covers a field the environment locks —
       # including a forged save of it being refused. MAIL_FROM stays a bare
       # address (.env.docker.example), so the owner's sender name is tested
@@ -106,6 +110,18 @@ services:
       - ./scripts/stubs/search-stub.mjs:/stub/search-stub.mjs:ro
     ports:
       - "${SEARCH_STUB_PORT:-4040}:4040"
+  # A stand-in resin printer, for `verify:printer`: one that can be told to be
+  # busy, to fail and to lose an answer. Only the port that tells it so is
+  # published; the app speaks to it on the printer's own ports. See
+  # scripts/stubs/printer-stub.mjs.
+  printer-stub:
+    image: node:22-alpine
+    container_name: ppp-printer-stub
+    command: ["node", "/stub/printer-stub.mjs"]
+    volumes:
+      - ./scripts/stubs/printer-stub.mjs:/stub/printer-stub.mjs:ro
+    ports:
+      - "${PRINTER_STUB_PORT:-4050}:4050"
   # A stand-in OpenID Connect provider, for `verify:sso` — one that can be told
   # who is signing in, and told to lie. See scripts/stubs/oidc-stub.mjs.
   # Published so the suite can follow the browser's half of the redirect.
