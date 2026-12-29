@@ -385,8 +385,7 @@ async function loadForAdmin(actor: Actor, id: number) {
  * Move a ticket one step along the flow. This is both "Accept it" — which is
  * simply `Requested → Accepted` — and every later hop; the button label
  * differs, the operation does not.
- */
-/**
+ *
  * `from`: the only status to move it on from. For whoever cannot see the ticket
  * as they press, and would otherwise move it twice by asking twice.
  */

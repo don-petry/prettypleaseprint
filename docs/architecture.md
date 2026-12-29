@@ -542,7 +542,7 @@ printer's screen in between would be part of what is read. So the app asks when
 each print began that an earlier confirmation did not already have. The printer
 dates them by its own clock, so the look is moved into that clock by the time on
 the status it sent. Two minutes are left for the clocks to disagree. A date that is
-missing, impossible or in the future refuses the look. The same is asked again
+missing, impossible, in another unit or in the future refuses the look. The same is asked again
 when the confirmation is about to be spent.
 
 **What a ticket's print is doing is the printer's to say.** `src/lib/print-job.ts`

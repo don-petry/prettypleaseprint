@@ -86,11 +86,12 @@ export type Task = {
 
 /**
  * A time as the printer gives it. Nothing sets a printer's clock for certain,
- * and one that was just switched on may count from 1970: that is no time.
+ * and one that was just switched on may count from 1970: that is no time. Nor is
+ * one in milliseconds, which would make every print look long past beside it.
  */
 function seconds(v: unknown): number | null {
   const at = whole(v);
-  return at === null || at < 1.6e9 ? null : at;
+  return at === null || at < 1.6e9 || at > 1e11 ? null : at;
 }
 
 function readStatus(raw: unknown): Status {

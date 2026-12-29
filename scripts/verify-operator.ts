@@ -386,6 +386,7 @@ async function main() {
     check("  and the one from an hour ago still is no reason", fine.status === 201, fine.text);
   }
   await noGood("a printer that does not say what time it has: refused", { beganAgo: 3_600, after: { clock: null } }, UNSURE);
+  await noGood("one that gives the time in another unit than its prints: refused", { after: { clockInMs: true } }, UNSURE);
   await noGood("one whose clock was put back since: refused", { beganAgo: 3_600, after: { clock: -7_200 } }, UNSURE);
   await noGood("one that had no time yet when it printed: refused", { beganAgo: 1_700_000_000 }, UNSURE);
   const [screen] = (await printer("/_seen")).state.history as string[];
@@ -595,6 +596,7 @@ async function main() {
   const last = (await trail("story.status_changed", storyRef(next.id))).at(-1);
   check("the trail has whose word that is, once", good.length === 1 && good[0]!.actorId === second.id && via(good[0]) === BY &&
         (last?.detail as { from?: string; to?: string })?.from === "Delivery" && (last?.detail as { to?: string }).to === "Done" && via(last) === BY, JSON.stringify([good, last]));
+  check("and the ticket no longer asks an admin to look at it", !(await ruben.send("GET", `/story/${next.id}`)).text.includes("data-print-job"));
   check("and the requester is told", (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "Done" } } })) === 1);
   check("asked again both change nothing", (await done(next.id, task)).body.moved === null && (await finished(next.id, task)).body.moved === null && (await statusOf(next.id)) === "Done");
 
@@ -707,7 +709,15 @@ async function main() {
         bent.body?.job?.state === "failed" && bent.body.job.lastLayer === 40 && (await trail("print.failed", storyRef(ext.id))).length === 2, bent.text);
   const never = await done(ext.id, second1);
   check("  and then no word makes it Done", never.status === 409 && /is failed/.test(never.body.error) && (await statusOf(ext.id)) === "Delivery", never.text);
+  const byWord = (await ruben.send("GET", `/story/${ext.id}`)).text;
+  check("  the ticket in Delivery shows that it failed", byWord.includes('data-print-job="failed"') && byWord.includes("The plate was empty"));
   await fresh();
+  const byButton = await ticket("Moved by hand");
+  await job(byButton.id, { ...slice, modelSha256: byButton.model, taskId: "never-seen" });
+  const notice = async () => /data-print-job="(\w+)"/.exec((await ruben.send("GET", `/story/${byButton.id}`)).text)?.[1] ?? null;
+  const beforeMove = await notice();
+  await db.story.update({ where: { id: byButton.id }, data: { status: "Delivery" } });
+  check("one that was never seen printing is not shown once somebody moved the ticket on", beforeMove === "attached" && (await notice()) === null, String(beforeMove));
   const cancelled = await ticket("Coat peg", "Printing");
   await ready();
   const peg = await outside();

@@ -1,6 +1,6 @@
 import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import type { StoryStatus } from "@prisma/client";
+import type { PrintJobState, StoryStatus } from "@prisma/client";
 
 import { callOff, checkSlicedFile, closeUnanswered, confirmReady, startOnPrinter } from "@/app/actions/printing";
 import { AttachSliced } from "@/components/attach-sliced";
@@ -14,6 +14,12 @@ import type { Actor } from "@/lib/scope";
 import { slicedState } from "@/lib/sliced";
 import { StoryProblem } from "@/lib/stories";
 import { formatBytes } from "@/lib/upload-limits";
+
+/** Where a ticket has to be for what is known of its print to be news. */
+const JOB_SHOWN: Record<PrintJobState, readonly StoryStatus[]> = {
+  attached: ["Accepted", "Printing"], printing: ["Printing"], finished: ["Delivery"],
+  failed: ["Accepted", "Printing", "Delivery"], cancelled: ["Accepted", "Printing", "Delivery"], replaced: [],
+};
 
 /**
  * Sending an accepted ticket's sliced file to the printer and starting it. The
@@ -29,7 +35,9 @@ export async function PrintPanel({ user, story, error }: {
   error?: string;
 }) {
   const state = await printState(user, story.id);
-  const { start, job, confirmation, waitingFor } = state;
+  const { start, confirmation, waitingFor } = state;
+  // Somebody may have moved the ticket on by hand, or said how the print came out.
+  const job = state.job && JOB_SHOWN[state.job.state].includes(story.status) ? state.job : null;
   const accepted = story.status === "Accepted";
   const underWay = start && ["sending", "commanding", "unknown"].includes(start.state) ? start : null;
   // Once it has moved on there is only what became of the start to say. One

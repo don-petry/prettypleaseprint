@@ -54,6 +54,8 @@ const fresh = () => ({
   hidden: false,
   /** Its clock, in seconds ahead of ours. Null: it does not say what time it has. */
   clock: 0,
+  /** Its messages have the time in milliseconds, and its prints in seconds. */
+  clockInMs: false,
   /** Print from its own screen when the file has arrived, or at a start. */
   touchAfterFile: false,
 });
@@ -66,7 +68,7 @@ forget();
 
 /** What time it is by the printer's own clock, on its messages and its prints. */
 const now = () => Math.floor(Date.now() / 1000) + (s.clock ?? 0);
-const stamp = () => (s.clock === null ? undefined : now());
+const stamp = () => (s.clock === null ? undefined : s.clockInMs ? now() * 1000 : now());
 
 const status = () => ({
   Status: {
