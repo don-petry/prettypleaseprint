@@ -8,21 +8,24 @@
  * outside the app, because most of what is promised here is about files: who
  * owns which copy, and what is still on the disk after somebody lets go.
  *
- * The last section needs a browser. A grid that quietly downloads every model
- * in it renders exactly the same HTML as one that does not.
+ * The last sections need a browser. A grid that quietly downloads every model
+ * in it renders exactly the same HTML as one that does not, and so does a page
+ * that goes on showing the picture of a file that has been replaced.
  *
  * DESTRUCTIVE: wipes users, stories and the library. Development database only.
  */
 import "./_env";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import puppeteer from "puppeteer-core";
 
 import { db } from "../src/lib/db";
 import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
+import { atOnce } from "./_race";
 
 const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 /** Read directly, for the reason `verify-upload.ts` gives. */
@@ -133,6 +136,18 @@ async function addFile(b: Browser, fields: Record<string, string>, bytes: Uint8A
   const r = await b.raw(`${APP}/api/library`, { method: "POST", body: form });
   return { status: r.status, body: await r.json().catch(() => null) };
 }
+
+async function putFile(b: Browser, id: number, fields: Record<string, string>, bytes: Uint8Array, filename = "part.stl") {
+  const form = new FormData();
+  form.set("file", new File([bytes as BlobPart], filename));
+  for (const [k, v] of Object.entries(fields)) form.set(k, v);
+  const r = await b.raw(`${APP}/api/library/${id}/model`, { method: "PUT", body: form });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const libraryFileCount = async () =>
+  (await readdir(join(MODELS_ROOT, "library"), { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).length;
 
 const WISH = { material: "PETG", colorName: "Slate", quantity: 2, tip: "A beer", note: "Whenever suits." };
 const onDisk = (key: string) => stat(join(MODELS_ROOT, key)).then((s) => s.isFile(), () => false);
@@ -427,6 +442,106 @@ async function main() {
         patched.status === 200 && patched.body.model.designer === "Mira Lund" && patched.body.model.title === "Cable clip, wide");
 
   // ------------------------------------------------------------------
+  section("replacing an entry's file");
+  // The first is a triangle short of closed, so its edges are not the others'.
+  const stops = [stlBox(50, 20, 20).slice(0, 84 + 11 * 50), stlBox(60, 25, 20), stlBox(70, 30, 20)];
+  new DataView(stops[0]!.buffer).setUint32(80, 11, true);
+  const digests = stops.map(sha256);
+  const stop: number = (await addFile(ruben, { title: "Door stop" }, stops[0]!)).body?.model?.id;
+  const stopRow = await libraryRow(stop);
+  const asked = await jonasB.json("POST", `/api/library/${stop}/request`, WISH);
+  const stopTicket = await storyRow(asked.body?.story?.id);
+  const stopAs = async (b: Browser) => (await b.json("GET", `/api/library/${stop}`)).body;
+  const modelOf = async (path: string) => sha256(new Uint8Array(await (await jonasB.raw(`${APP}${path}`)).arrayBuffer()));
+  const fresh = await stopAs(ruben);
+  check("an admin reads which version it is at, and its digest",
+        fresh.version === 1 && fresh.sha256 === digests[0] && fresh.versions?.length === 1 && fresh.versions[0].note === null, JSON.stringify(fresh));
+
+  const change = { expectedSha256: digests[0]!, note: "Longer, so it grips" };
+  check("a member cannot replace it: 403", (await putFile(jonasB, stop, change, stops[1]!)).status === 403);
+  check("nor somebody signed out: 401", (await putFile(anon, stop, change, stops[1]!)).status === 401);
+  const stale = await putFile(ruben, stop, { ...change, expectedSha256: digests[2]! }, stops[1]!);
+  check("an admin who names the wrong file: 409", stale.status === 409, `status ${stale.status}`);
+  check("and the entry is as it was", JSON.stringify(await libraryRow(stop)) === JSON.stringify(stopRow));
+  const longer = await putFile(ruben, stop, change, stops[1]!);
+  check("one who names the right one replaces it",
+        longer.status === 200 && longer.body.model.version === 2 && longer.body.model.sha256 === digests[1], `${longer.status} ${JSON.stringify(longer.body)}`);
+  const longest = await putFile(sena, stop, { expectedSha256: digests[1]!, note: "Longer again <b>" }, stops[2]!);
+  check("another admin replaces that", longest.body?.model?.version === 3 && longest.body.model.file.mesh.openEdges === 0, JSON.stringify(longest.body));
+  check("it is served at the same address", (await modelOf(`/api/library/${stop}/model`)) === digests[2]);
+  check("the ticket opened before all this has its own file still",
+        JSON.stringify(await storyRow(stopTicket.id)) === JSON.stringify(stopTicket) && (await modelOf(`/api/models/${stopTicket.id}`)) === digests[0]);
+
+  const stopPage = (await ruben.page(`/library/${stop}`)).html;
+  check("the entry's page lists the versions for an admin, with what changed",
+        ["1", "2", "3"].every((v) => stopPage.includes(`data-library-version="${v}"`)) && stopPage.includes("Longer, so it grips") &&
+        stopPage.includes("Longer again &lt;b&gt;") && digests.every((d) => stopPage.includes(d)));
+  const memberStop = await stopAs(jonasB);
+  const memberPage = (await jonasB.page(`/library/${stop}`)).html;
+  check("a member is told none of it",
+        !["version", "versions", "sha256"].some((key) => key in memberStop) && !memberPage.includes("data-library-version") &&
+        !memberPage.includes("Longer, so it grips") && !memberPage.includes('type="file"') && !memberPage.includes(digests[0]!), JSON.stringify(memberStop));
+
+  // ------------------------------------------------------------------
+  section("putting an earlier file back");
+  const putBack = (b: Browser, version: unknown) => b.json("POST", `/api/library/${stop}/versions`, { version });
+  check("a member cannot: 403", (await putBack(jonasB, 1)).status === 403);
+  const refusedBack = { "one it never had": [await putBack(ruben, 9), 404], "nothing": [await putBack(ruben, undefined), 400], "a word": [await putBack(ruben, "first"), 400] } as const;
+  for (const [what, [r, status]] of Object.entries(refusedBack)) check(`${what}: ${status}`, r.status === status, `status ${r.status}`);
+  const present = await putBack(ruben, 3);
+  check("the one it has makes no version", present.status === 200 && present.body.model.version === 3, `${present.status} ${JSON.stringify(present.body)}`);
+  const lostVersion = await db.libraryVersion.create({
+    data: { modelId: stop, version: 8, sha256: digests[0]!, fileSize: 1, storageKey: "library/2020-01/not-there.stl", createdAt: new Date() },
+  });
+  check("one whose file is gone: 502", (await putBack(ruben, 8)).status === 502);
+  await db.libraryVersion.delete({ where: { id: lostVersion.id } });
+  check("and after all of those it is where it was", (await libraryRow(stop)).version === 3);
+
+  const { html: stopHtml } = await ruben.page(`/library/${stop}`);
+  const backAction = /name="(\$ACTION_ID_[^"]+)"(?:(?!<\/form>)[\s\S])*name="version"/.exec(stopHtml)?.[1];
+  const craftedBack = new FormData();
+  craftedBack.set(backAction ?? "", "");
+  craftedBack.set("id", String(stop));
+  craftedBack.set("version", "1");
+  await jonasB.raw(`${APP}/library/${stop}`, { method: "POST", body: craftedBack });
+  check("a member posting the admin's form changes nothing", Boolean(backAction) && (await libraryRow(stop)).version === 3);
+
+  const said = await ruben.submit(`/library/${stop}`, ['name="version"', 'value="1"']);
+  const back = await stopAs(ruben);
+  check("the form puts the first file back, as a new version",
+        back.version === 4 && back.sha256 === digests[0] && (await modelOf(`/api/library/${stop}/model`)) === digests[0],
+        `${said.headers.get("location")} ${JSON.stringify(back)}`);
+  check("measured again, not remembered", back.file.mesh.openEdges === 3 && back.file.dims === stopRow.dims);
+  check("and every version is still listed, newest first",
+        back.versions.map((v: { version: number; sha256: string }) => `${v.version} ${v.sha256}`).join() ===
+          [[4, 0], [3, 2], [2, 1], [1, 0]].map(([v, i]) => `${v} ${digests[i!]}`).join(), JSON.stringify(back.versions));
+  const kept = await db.libraryVersion.findMany({ where: { modelId: stop }, orderBy: { version: "asc" } });
+  const keys = [...kept.map((v) => v.storageKey), (await libraryRow(stop)).storageKey];
+  check("each with a file of its own on the disk",
+        new Set(keys).size === 4 && (await Promise.all(keys.map(onDisk))).every(Boolean) && keys[0] === stopRow.storageKey, keys.join(" "));
+  const backTrail = await db.auditEvent.findFirst({ where: { action: "library.version_restored", subject: `library:${stop}` } });
+  const backDetail = (backTrail?.detail ?? {}) as Record<string, unknown>;
+  check("the trail says who, which, both digests and the note",
+        backTrail?.actorId === admin.id && backDetail.version === 4 && backDetail.restored === 1 && backDetail.fromSha256 === digests[2] &&
+        backDetail.sha256 === digests[0] && typeof backDetail.note === "string", JSON.stringify(backTrail));
+
+  const filesNow = await libraryFileCount();
+  const { results: rivals, waiting } = await atOnce(stop, () => [putBack(ruben, 2), putBack(sena, 3)]);
+  check("of two admins at once, one does and the other is told",
+        waiting === 2 && rivals.map((r) => r.status).sort().join() === "200,409" && (await libraryRow(stop)).version === 5 &&
+        (await libraryFileCount()) === filesNow + 2, rivals.map((r) => r.status).join(" "));
+
+  // Off the shelf is where a file that needs mending is mended.
+  await ruben.json("PATCH", `/api/library/${stop}`, { retired: true });
+  const mended = await putFile(ruben, stop, { expectedSha256: (await stopAs(ruben)).sha256, note: "Back to the short one" }, stops[0]!);
+  check("a retired entry's file can be replaced, and it stays retired",
+        mended.status === 200 && mended.body.model.retired === true && mended.body.model.version === 6, `${mended.status} ${JSON.stringify(mended.body)}`);
+  await db.libraryModel.update({ where: { id: stop }, data: { meshOpenEdges: null, meshSharedEdges: null, meshFlippedEdges: null } });
+  const again6 = spawnSync("node_modules/.bin/tsx", ["scripts/remeasure-volumes.ts", "--apply"], { encoding: "utf8" });
+  check("measuring the models again measures the file it has now",
+        again6.status === 0 && (await libraryRow(stop)).meshOpenEdges === 3, again6.stdout + again6.stderr);
+
+  // ------------------------------------------------------------------
   section("retiring");
   await ruben.submit(`/library/${clip}`, ['name="retired"', 'value="true"']);
   check("an admin can retire an entry", (await libraryRow(clip)).retiredAt !== null);
@@ -453,7 +568,7 @@ async function main() {
   await sena.submit(`/library/${clip}`, ['name="retired"', 'value="false"']);
   check("and can put it back", (await jonasB.page("/library")).html.includes("Cable clip, wide"));
   check("both are in the trail",
-        (await db.auditEvent.count({ where: { action: { in: ["library.retired", "library.restored"] } } })) === 2);
+        (await db.auditEvent.count({ where: { action: { in: ["library.retired", "library.restored"] }, subject: `library:${clip}` } })) === 2);
 
   // ------------------------------------------------------------------
   section("the storage migrator counts the library's files");
@@ -467,6 +582,12 @@ async function main() {
     };
     for (const s of await db.story.findMany()) await place(s.storageKey, `/api/models/${s.id}`);
     for (const e of await db.libraryModel.findMany()) await place(e.storageKey, `/api/library/${e.id}/model`);
+    // The earlier ones have no address to be fetched from.
+    const earlier = await db.libraryVersion.findMany({ where: { modelId: stop }, orderBy: { version: "asc" } });
+    for (const v of earlier) {
+      await mkdir(dirname(join(root, v.storageKey)), { recursive: true });
+      await writeFile(join(root, v.storageKey), stops[digests.indexOf(v.sha256)]!);
+    }
     const verify = () => {
       const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/export-storage.ts", "--verify-only"], {
         encoding: "utf8", timeout: 60_000, env: { ...process.env, MODELS_ROOT: root },
@@ -475,11 +596,15 @@ async function main() {
     };
     const whole = verify();
     check("with every file there, it passes and says how many are the library's",
-          whole.status === 0 && /library\s+4\b/.test(whole.out), whole.out.slice(-600));
+          whole.status === 0 && /library\s+5\b/.test(whole.out) && /versions\s+5\b/.test(whole.out), whole.out.slice(-600));
     await rm(join(root, clipRow.storageKey));
     const short = verify();
     check("with one of the library's missing, it fails and names it",
           short.status === 1 && short.out.includes(`library:${clip}`), short.out.slice(-600));
+    await rm(join(root, earlier[1]!.storageKey));
+    const older = verify();
+    check("and so it does for a version that was replaced",
+          older.status === 1 && older.out.includes(`library:${stop} v2`), older.out.slice(-600));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -531,6 +656,60 @@ async function main() {
     check("asking for another closes the first",
           fetched.length === 2 && (await buttons()) === 3 &&
           Boolean(await page.$(`[data-library-entry="${clip}"] button`)), fetched.join(" "));
+
+    // ----------------------------------------------------------------
+    section("a replaced file is what the browser shows next (real browser)");
+    const desk = await (await chrome.createBrowserContext()).newPage();
+    for (const [name, value] of ruben.jar) await desk.setCookie({ name, value, url: APP });
+    const viewed: string[] = [];
+    desk.on("request", (r) => {
+      const { pathname, search } = new URL(r.url());
+      if (r.method() === "GET" && pathname === `/api/library/${stop}/model`) viewed.push(pathname + search);
+    });
+    /** Not the mouse: a link may be under the header, which stays at the top. */
+    const follow = (link: string) => desk.$eval(link, (a) => (a as HTMLAnchorElement).click());
+    let toast = "";
+    const card = `[data-library-entry="${stop}"]`;
+    /** What the card shows, as pixels: its address alone would not say. */
+    const shown = async () => {
+      await desk.waitForFunction((at) => (document.querySelector(`${at} img`) as HTMLImageElement | null)?.naturalWidth === 640, {}, card);
+      return desk.$eval(`${card} img`, (img) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 640; canvas.height = 480;
+        canvas.getContext("2d")!.drawImage(img as HTMLImageElement, 0, 0);
+        return canvas.toDataURL();
+      });
+    };
+    await desk.goto(`${APP}/library?retired=1`, { waitUntil: "networkidle2" });
+    const pictureBefore = await shown();
+    // By links from here on: one document, with what it already loaded in hand.
+    await follow(`${card} h2 a`);
+    await desk.waitForSelector('input[type="file"]');
+    await desk.waitForNetworkIdle();
+    const dir = await mkdtemp(join(tmpdir(), "ppp-replace-"));
+    try {
+      await writeFile(join(dir, "tall.stl"), stlBox(20, 20, 90));
+      const input = await desk.$('input[type="file"]');
+      await (input as unknown as { uploadFile(path: string): Promise<void> }).uploadFile(join(dir, "tall.stl"));
+      await desk.type('input[name="note"]', "Stands upright");
+      await desk.click("[data-replace-file] button[type=submit]");
+      await desk.waitForSelector('[data-library-version="7"]');
+      // At once: it is gone after three seconds.
+      toast = await desk.$eval(".ppp-toast", (t) => t.textContent ?? "").catch(() => "");
+      await desk.waitForNetworkIdle();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    check("the form replaces the file, and says so",
+          (await libraryRow(stop)).version === 7 && (await desk.$eval("main", (m) => m.textContent ?? "")).includes("20 × 20 × 90") &&
+          /version 7/i.test(toast), toast);
+    check("the 3D view loads the new one", viewed.length === 2 && viewed[0] !== viewed[1], viewed.join(" "));
+    check("the form is empty again, for the next", (await desk.$eval('input[name="note"]', (i) => (i as HTMLInputElement).value)) === "");
+    await follow('main a[href="/library"]');
+    await desk.waitForSelector('a[href="/library?retired=1"]');
+    await follow('a[href="/library?retired=1"]');
+    await desk.waitForSelector(card);
+    check("and the card shows the new picture, without the page being loaded again", (await shown()) !== pictureBefore);
   } finally {
     await chrome.close();
   }

@@ -24,19 +24,21 @@ async function main() {
 
   const answers: Record<string, number> = {};
   let oversized: { status: number; read: boolean } | null = null;
+  const replacing: Record<string, { status: number; read: boolean }> = {};
   if (refused === null) {
     const routes = {
       people: await import("../src/app/api/helper/people/route"),
       options: await import("../src/app/api/helper/options/route"),
       library: await import("../src/app/api/helper/library/route"),
       "library/1": await import("../src/app/api/helper/library/[id]/route"),
+      "library/1/model": await import("../src/app/api/helper/library/[id]/model/route"),
       requests: await import("../src/app/api/helper/requests/route"),
       "requests/1": await import("../src/app/api/helper/requests/[id]/route"),
     };
     const context = { params: Promise.resolve({ id: "1" }) };
     for (const [path, route] of Object.entries(routes)) {
-      for (const method of ["GET", "POST"] as const) {
-        const handler = (route as Partial<Record<"GET" | "POST", typeof routes.library.GET>>)[method];
+      for (const method of ["GET", "POST", "PATCH", "PUT"] as const) {
+        const handler = (route as Partial<Record<typeof method, typeof routes.library.GET>>)[method];
         if (!handler) continue;
         const request = new Request(`http://localhost:3000/api/helper/${path}`, {
           method,
@@ -46,22 +48,28 @@ async function main() {
       }
     }
 
-    let read = false;
-    const body = new ReadableStream({ pull(c) { read = true; c.close(); } }, { highWaterMark: 0 });
-    const upload = new Request("http://localhost:3000/api/helper/library", {
-      method: "POST",
-      body,
-      duplex: "half",
-      headers: {
-        "x-request-token": process.env.PROBE_SENDS ?? "",
-        "content-type": "multipart/form-data; boundary=x",
-        "content-length": String(2 ** 30),
-      },
-    } as RequestInit);
-    const { status } = await routes.library.POST(upload, context as never);
-    oversized = { status, read };
+    const send = async (method: "POST" | "PUT", path: string, handler: typeof routes.library.POST, params: { id: string }) => {
+      let read = false;
+      const body = new ReadableStream({ pull(c) { read = true; c.close(); } }, { highWaterMark: 0 });
+      const upload = new Request(`http://localhost:3000/api/helper/${path}`, {
+        method,
+        body,
+        duplex: "half",
+        headers: {
+          "x-request-token": process.env.PROBE_SENDS ?? "",
+          "content-type": "multipart/form-data; boundary=x",
+          "content-length": String(2 ** 30),
+        },
+      } as RequestInit);
+      const { status } = await handler(upload, { params: Promise.resolve(params) } as never);
+      return { status, read };
+    };
+    oversized = await send("POST", "library", routes.library.POST, { id: "1" });
+    for (const [name, id] of Object.entries(JSON.parse(process.env.PROBE_ENTRIES ?? "{}") as Record<string, number>)) {
+      replacing[name] = await send("PUT", `library/${id}/model`, routes["library/1/model"].PUT as never, { id: String(id) });
+    }
   }
-  console.log(`PROBE ${JSON.stringify({ refused, answers, oversized })}`);
+  console.log(`PROBE ${JSON.stringify({ refused, answers, oversized, replacing })}`);
 }
 
 main()

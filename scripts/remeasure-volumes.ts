@@ -16,6 +16,8 @@
  *     "Print again" copies them from.
  *   * Every library entry, retired ones as well, and only its edges. An entry
  *     stores no volume; its file is measured each time somebody requests it.
+ *     Only the file it has now: an earlier version stores no measurements, and
+ *     is measured if it is put back.
  *   * Only the columns for those are written, and in SQL, because Prisma would
  *     set `updatedAt` as well and every ticket would look touched.
  *   * The same file always measures the same, so a second run changes nothing.
@@ -143,7 +145,7 @@ async function main() {
         unchanged++;
         continue;
       }
-      if (apply && (await write()) === 0) continue; // withdrawn while it was being measured
+      if (apply && (await write()) === 0) continue; // withdrawn or replaced while it was being measured
       changed++;
       console.info(`  ${name}  ${changes.join("; ")}`);
     } catch (error) {

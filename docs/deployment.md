@@ -475,7 +475,7 @@ What it reports, and what to do about it:
 | exit 2 | you pointed `MODELS_ROOT` at MinIO's data directory. It refused rather than mixing plain files into the object store's layout. |
 
 It verifies against **the database**, not against MinIO: every ticket and
-every library entry must have a file, of the size the row records, whose first bytes are still the model
+every library entry, and every earlier version of one, must have a file, of the size the row records, whose first bytes are still the model
 they claim to be. Asking MinIO whether it exported everything is asking the
 wrong witness.
 
@@ -1033,9 +1033,9 @@ Printables is not among them;
 
 ### A token for your own script
 
-Off by default. With it set, a script of yours can add models to the library
-and open print requests for people, without signing in and without being able
-to approve anything:
+Off by default. With it set, a script of yours can add models to the library,
+improve the ones it added, and open print requests for people, without signing
+in and without being able to approve anything:
 
 ```sh
 REQUEST_TOKEN="<openssl rand -hex 32>"
@@ -1049,8 +1049,16 @@ under `/api/helper`; [the API](api.md#the-request-token) lists them.
   sign-in and the API answer 500 with a log line naming the variable, never its
   value, and `/api/health` keeps answering 200. Unset, or `""`, is off.
 - **What somebody holding it can do.** Read everybody's name, address and
-  requests, notes included, fill the library, and put requests in people's
-  names in the queue. Not approve one, and not sign in. Keep it like a password.
+  requests, notes included, fill the library, change what an entry it added says
+  or replace its file, and put requests in people's names in the queue. Not
+  change an entry anybody else added, not approve a request, and not sign in.
+  A file it replaces is kept, and an admin can put it back. Keep it like a
+  password.
+- **Which entries count as its own** is recorded as they are added. For entries
+  older than that, the upgrade works it out once from the audit log, and leaves
+  out any the log is not clear about. An entry the token adds while the app is
+  rolled back to an older image is not recorded either. An admin can change all
+  of them.
 - **Everything it writes is on the audit log** as `request token`, with who a
   request was for. What it reads is not recorded, and neither is a wrong token.
 - **To revoke it**, change or remove the value and restart. Nothing else hangs
@@ -1179,7 +1187,8 @@ Then the same with `--apply` at the end to write it. Use the `-f` files you
 deploy with. It reads the models and changes only those figures: both on
 tickets, finished ones included, because *Print again* copies them from there,
 and the edges on library entries, whose volume is measured each time one is
-requested. A second run finds nothing to change. A ticket or entry whose file is
+requested. Earlier versions of an entry's file are not read: one is measured
+when it is put back. A second run finds nothing to change. A ticket or entry whose file is
 missing is named and left as it was, and the command then exits 1.
 
 ### Language

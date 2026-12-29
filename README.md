@@ -50,8 +50,9 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   designer, licence, dimensions and a link to where they came from. Anyone
   signed in can search it, turn a model round in 3D and press **Request this**:
   the usual form with the file already chosen, and a request that waits for a
-  yes like any other. Admins add a model from a file or from a ticket, and
-  retire it when it should no longer be asked for.
+  yes like any other. Admins add a model from a file or from a ticket, replace
+  its file when there is a better one, put an earlier one back, and retire it
+  when it should no longer be asked for.
 - **Or look further from the same box** — where the printer owner has switched
   it on, the library's search also asks Thingiverse, Cults3D and MyMiniFactory,
   and shows what they have below the library's own: picture, title, designer,
@@ -231,7 +232,7 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `BUILD_VOLUME` | | What the printer can take, in millimetres: width x depth x height, e.g. `220x220x250`. A ticket then warns when its model is larger. **Nothing is checked when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [The size of the printer](docs/deployment.md#the-size-of-the-printer). |
 | `RESIN_TIMING` | | How long resin takes, for a rough time on resin tickets: `layerMm=0.05 layerSeconds=9 bottomLayers=5 bottomSeconds=40 finishMinutes=30`, every figure needed. **No time is shown when unset**, unless the owner sets it under **Settings**; set here, it is locked there. See [Estimates for resin](docs/deployment.md#estimates-for-resin). |
 | `RESIN_COST` | | What resin costs, for a rough cost on the same tickets: `price=35 currency=EUR extraPercent=20`, the price being for a litre. Unset and locked as above. |
-| `REQUEST_TOKEN` | | Lets your own script add models to the library and open requests for people, at `/api/helper`, without being able to approve them. **Off when unset**; shorter than 32 characters stops the app. Secret. See [A token for your own script](docs/deployment.md#a-token-for-your-own-script). |
+| `REQUEST_TOKEN` | | Lets your own script add models to the library, change the ones it added and open requests for people, at `/api/helper`, without being able to approve them. **Off when unset**; shorter than 32 characters stops the app. Secret. See [A token for your own script](docs/deployment.md#a-token-for-your-own-script). |
 | `SOURCE_URL` | | Where this instance's source lives, shown in the footer and on `/about`. **Change it if you modify the code** — see [Licence](#licence). Defaults to the upstream repository. |
 | `PPP_REGISTRY` / `PPP_TAG` | | Which published image to run. Pin `PPP_TAG` to a release (`v0.5.0`) or a commit SHA; either is also how you roll back. |
 | `CF_TUNNEL_TOKEN` | | Connector token for `docker-compose.tunnel.yml`, from Cloudflare Zero Trust. A credential: anything holding it can serve the hostnames routed to that tunnel. See [Deploying behind a Cloudflare Tunnel](docs/deployment.md#deploying-behind-a-cloudflare-tunnel). |

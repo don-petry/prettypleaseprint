@@ -207,7 +207,7 @@ export default async function AuditPage({
 
 /** The few fields worth showing inline; the rest stay in the database. */
 function Detail({ detail, t }: { detail: Record<string, unknown>; t: SettingsTranslator }) {
-  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role"];
+  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role", "version", "note"];
   const shown = interesting
     .filter((k) => detail[k] != null)
     .map((k) => `${k}: ${String(detail[k])}`);

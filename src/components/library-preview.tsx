@@ -35,6 +35,7 @@ export function LibraryPreview({
   dims,
   fileSize,
   size,
+  version,
 }: {
   id: number;
   title: string;
@@ -43,6 +44,8 @@ export function LibraryPreview({
   fileSize: number;
   /** `fileSize` as the page wrote it, in the reader's language. */
   size: string;
+  /** In the addresses, so a browser never shows a replaced file's from memory. */
+  version: number;
 }) {
   const t = useTranslations("library.preview");
   const shown = useContext(Shown);
@@ -53,7 +56,7 @@ export function LibraryPreview({
   }, []);
 
   if (shown.id === id && fileSize <= VIEWER_MAX_BYTES) {
-    return <ModelViewer src={`/api/library/${id}/model`} filename={filename} dims={dims} fileSize={fileSize} compact />;
+    return <ModelViewer src={`/api/library/${id}/model?v=${version}`} filename={filename} dims={dims} fileSize={fileSize} compact />;
   }
   const tooLarge = fileSize > VIEWER_MAX_BYTES;
   const chip = "rounded-chip border-[3px] border-ink bg-aqua font-bold text-ink";
@@ -83,7 +86,7 @@ export function LibraryPreview({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         ref={failedBefore}
-        src={`/api/library/${id}/picture`}
+        src={`/api/library/${id}/picture?v=${version}`}
         alt={t("alt", { title })}
         width={640}
         height={480}

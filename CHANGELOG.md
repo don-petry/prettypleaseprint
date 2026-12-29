@@ -112,6 +112,17 @@ Notable changes. Every entry names a released version; deployments pin
   are told it was added for that person, and the person is told too. Off unless
   set; a shorter one stops the app with a log line that says so. No migration.
   See [A token for your own script](docs/deployment.md#a-token-for-your-own-script).
+- **A better file for a model that is already in the library.** An admin can
+  replace an entry's file on its page, with one line on what changed. The entry
+  keeps its number and its links, and its picture, size and surface notes come
+  from the new file. Every file it has had is kept and listed, and any of them
+  can be put back. Tickets already open keep the file they were opened with. If
+  somebody else replaced it in the meantime, the change is refused rather than
+  undoing theirs. The API has it at `PUT /api/library/{id}/model` and
+  `POST /api/library/{id}/versions`, and the request token can do the first, and
+  edit what an entry says, for entries it added itself. One additive migration,
+  which marks those from the audit log; nothing to set and nothing to run. The
+  previous image runs on top of it, and shows each entry with the file it has.
 - **Google, and other providers that send no `auth_time`, can confirm it is
   you**, if the host says so. `OIDC_CONFIRM_WITHOUT_AUTH_TIME=true` lets an
   admin who only ever signs in through the provider save settings, manage the

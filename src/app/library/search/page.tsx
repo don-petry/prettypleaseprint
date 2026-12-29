@@ -101,7 +101,7 @@ export default async function SiteSearchPage({
               <ul className={grid}>
                 {mine.entries.map((entry) => (
                   <li key={entry.id} className={card} data-library-entry={entry.id}>
-                    <StillPicture src={`/api/library/${entry.id}/picture`} whole />
+                    <StillPicture src={`/api/library/${entry.id}/picture?v=${entry.version}`} whole />
                     <h3 className={name}>
                       <Link href={`/library/${entry.id}`} className="hover:text-cherry-dk">
                         {entry.title}

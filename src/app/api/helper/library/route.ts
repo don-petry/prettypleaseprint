@@ -2,9 +2,8 @@ import { z } from "zod";
 
 import { libraryResource, ok, queryOr400, withRequestToken } from "@/lib/api";
 import { LIBRARY_LIMIT_MAX, listLibrary } from "@/lib/library";
-import { addFormToLibrary, isMultipart } from "@/lib/library-upload";
+import { addFormToLibrary } from "@/lib/library-upload";
 import { REQUEST_TOKEN_ACTOR } from "@/lib/scope";
-import { StoryProblem } from "@/lib/stories";
 
 /**
  * The library as a member sees it, and adding a file to it. Not the other half
@@ -26,6 +25,5 @@ export const GET = withRequestToken(async (request) => {
 });
 
 export const POST = withRequestToken(async (request) => {
-  if (!isMultipart(request)) throw new StoryProblem(400, "Send the model as multipart/form-data.");
   return ok({ model: libraryResource(await addFormToLibrary(REQUEST_TOKEN_ACTOR, request), REQUEST_TOKEN_ACTOR) }, 201);
 });

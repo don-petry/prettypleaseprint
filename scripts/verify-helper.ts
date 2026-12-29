@@ -6,7 +6,9 @@
  * `REQUEST_TOKEN` lets the owner's own script add models to the library and
  * open requests for people. Half of this suite is what it can do. The other
  * half is what it cannot: be anybody, reach any other route, or do any of the
- * things an admin does to a request.
+ * things an admin does to a request. What it added it may also change, and the
+ * largest section is about that: a file is replaced whole or not at all, by
+ * whoever knew which one was there, and the old one is kept.
  *
  * The app under test needs the token below; docker-compose.test.yml sets it.
  *
@@ -15,12 +17,19 @@
 import "./_env";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { zipSync } from "fflate";
 
 import { db } from "../src/lib/db";
 import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts";
+import { atOnce } from "./_race";
 
 const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+/** Listed directly, for the reason `verify-upload.ts` gives. */
+const MODELS_ROOT = resolve(process.env.MODELS_ROOT ?? "./data/uploads");
 const TOKEN = "stand-in-for-a-request-token-0123456789";
 
 let passed = 0;
@@ -85,6 +94,26 @@ function stlBox(x: number, y: number, z: number): Uint8Array {
   return buf;
 }
 
+/** The same box as a 3MF, whose faces all share their corners. */
+function threeMfBox(x: number, y: number, z: number): Uint8Array {
+  const p = [[0,0,0],[x,0,0],[x,y,0],[0,y,0],[0,0,z],[x,0,z],[x,y,z],[0,y,z]];
+  const faces = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,5,4],[0,1,5],
+                 [1,6,5],[1,2,6],[2,7,6],[2,3,7],[3,4,7],[3,0,4]];
+  return zipSync({
+    "3D/3dmodel.model": new TextEncoder().encode(
+      '<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">' +
+      `<resources><object id="1" type="model"><mesh><vertices>${p.map(([a, b, c]) => `<vertex x="${a}" y="${b}" z="${c}"/>`).join("")}</vertices>` +
+      `<triangles>${faces.map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join("")}</triangles></mesh></object></resources>` +
+      '<build><item objectid="1"/></build></model>'),
+  });
+}
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+/** Every file the library has on the disk, half-written ones included. */
+const libraryFiles = async () =>
+  (await readdir(join(MODELS_ROOT, "library"), { recursive: true, withFileTypes: true }))
+    .filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).sort().join("\n");
+
 async function signIn(user: { id: string; email: string }): Promise<Browser> {
   const b = new Browser();
   await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
@@ -118,24 +147,25 @@ function modelForm(fields: Record<string, string>, bytes?: Uint8Array, filename 
   return form;
 }
 
-type Probe = { refused: string | null; answers: Record<string, number>; oversized: { status: number; read: boolean } | null };
+type Unread = { status: number; read: boolean };
+type Probe = { refused: string | null; answers: Record<string, number>; oversized: Unread | null; replacing: Record<string, Unread> };
 /**
  * The same routes in an app started with another REQUEST_TOKEN, or none.
  *
  * Not `execFileSync`: it stops this process for seconds, in which the app
  * closes the connection `fetch` kept open and `fetch` does not hear of it.
  */
-async function probe(token: string | undefined, sends: string): Promise<Probe> {
+async function probe(token: string | undefined, sends: string, entries: Record<string, number> = {}): Promise<Probe> {
   const { REQUEST_TOKEN: _, ...env } = process.env;
   const { stdout } = await promisify(execFile)(
     "node_modules/.bin/tsx",
     ["--import", "./scripts/_server-only.mjs", "scripts/request-token-probe.ts"],
     {
       encoding: "utf8",
-      env: { ...env, PROBE_SENDS: sends, ...(token === undefined ? {} : { REQUEST_TOKEN: token }) } as NodeJS.ProcessEnv,
+      env: { ...env, PROBE_SENDS: sends, PROBE_ENTRIES: JSON.stringify(entries), ...(token === undefined ? {} : { REQUEST_TOKEN: token }) } as NodeJS.ProcessEnv,
     },
   );
-  return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? '{"refused":null,"answers":{},"oversized":null}') as Probe;
+  return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? '{"refused":null,"answers":{},"oversized":null,"replacing":{}}') as Probe;
 }
 
 const WISH = { material: "PETG", colorName: "Slate", quantity: 2, tip: "A beer", note: "Whenever suits." };
@@ -172,11 +202,11 @@ async function main() {
   section("off unless it is set, and set properly");
   const off = await probe(undefined, TOKEN);
   check("with no REQUEST_TOKEN every endpoint is a 404, token or not",
-        Object.keys(off.answers).length === 8 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+        Object.keys(off.answers).length === 10 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("and the app starts as it always did", off.refused === null, off.refused ?? "");
   const empty = await probe("", "");
   check("an empty one is the same, and an empty header does not match it",
-        empty.refused === null && Object.keys(empty.answers).length === 8 && Object.values(empty.answers).every((s) => s === 404),
+        empty.refused === null && Object.keys(empty.answers).length === 10 && Object.values(empty.answers).every((s) => s === 404),
         JSON.stringify(empty));
   const short = "only-thirty-one-characters-long";
   const tooShort = await probe(short, short);
@@ -194,6 +224,7 @@ async function main() {
   }
   const doors: Array<[string, string]> = [
     ["GET", "people"], ["GET", "options"], ["GET", "library"], ["GET", "library/1"], ["POST", "library"],
+    ["PATCH", "library/1"], ["PUT", "library/1/model"],
     ["GET", "requests"], ["GET", "requests/1"], ["POST", "requests"],
   ];
   for (const [what, headers] of Object.entries<Record<string, string>>({
@@ -328,6 +359,201 @@ async function main() {
   check("a title that is sent is used", forJonas.body?.request?.title === "Hook for the bench", JSON.stringify(forJonas.body));
 
   // ------------------------------------------------------------------
+  section("changing what it added");
+  const holed = stlBox(24, 16, 6);
+  const first = holed.slice(0, holed.length - 50); // a triangle short, so three open edges
+  new DataView(first.buffer).setUint32(80, 11, true);
+  const bracket: number = (await helper("POST", "library", modelForm({
+    title: "Shelf bracket", designer: "Mira Lund", license: "CC BY 4.0", sourceUrl: "https://models.example/bracket",
+  }, first))).body?.model?.id;
+  const reads = (at = bracket) => helper("GET", `library/${at}`);
+  const v1 = (await reads()).body;
+  check("a new entry is at version 1, with that one in its list",
+        v1?.version === 1 && JSON.stringify(v1.versions) ===
+          JSON.stringify([{ version: 1, createdAt: v1.createdAt, note: null, sha256: sha256(first) }]), JSON.stringify(v1));
+
+  const patch = (body: unknown, at = bracket) => helper("PATCH", `library/${at}`, body);
+  const renamed = await patch({ designer: "Mira Lund and Teo Falk" });
+  check("one field is changed and the rest keep their values",
+        renamed.status === 200 && renamed.body.model.designer === "Mira Lund and Teo Falk" && renamed.body.model.title === "Shelf bracket" &&
+        renamed.body.model.license === "CC BY 4.0" && renamed.body.model.source === "https://models.example/bracket",
+        `${renamed.status} ${JSON.stringify(renamed.body)}`);
+  check("and the answer is the entry as it reads back", JSON.stringify(renamed.body?.model) === JSON.stringify((await reads()).body));
+  check("the file and its version are as they were", renamed.body?.model?.version === 1 && renamed.body.model.sha256 === sha256(first));
+  await Promise.all([patch({ designer: null }), patch({ license: "CC0" })]);
+  const both = (await reads()).body;
+  check("two changes at once to different fields are both kept", both.designer === null && both.license === "CC0", JSON.stringify(both));
+  for (const [what, body] of Object.entries<Record<string, unknown>>({
+    "an empty title": { title: " " }, "a source that is not a web address": { sourceUrl: "javascript:alert(1)" },
+    "retiring it": { title: "Gone", retired: true }, "a field there is not": { title: "Gone", source: "https://models.example/other" },
+  })) {
+    const r = await patch(body);
+    check(`${what}: 400`, r.status === 400 && typeof r.body?.error === "string", `${r.status} ${JSON.stringify(r.body)}`);
+  }
+  check("and none of those changed it", JSON.stringify((await reads()).body) === JSON.stringify(both));
+  const patchRow = await db.auditEvent.findFirst({ where: { action: "library.updated", subject: `library:${bracket}` } });
+  check("the trail says the token did it", patchRow?.actorId === null && patchRow?.actorEmail === "request token", JSON.stringify(patchRow));
+
+  // ------------------------------------------------------------------
+  section("replacing a file it added");
+  const bytesOf = async (b: Browser, path: string) => new Uint8Array(await (await b.raw(`${APP}${path}`)).arrayBuffer());
+  const put = (fields: Record<string, string>, file?: Uint8Array, name = "part.stl", at = bracket) =>
+    helper("PUT", `library/${at}/model`, modelForm(fields, file, name));
+  const open = await helper("POST", "requests", { personId: ayla.id, libraryId: bracket, ...WISH });
+  const ticket = await storyRow(open.body?.request?.id);
+  const firstRow = await db.libraryModel.findUniqueOrThrow({ where: { id: bracket } });
+  const firstPicture = await aylaB.raw(`${APP}/api/library/${bracket}/picture`);
+  const firstPng = sha256(new Uint8Array(await firstPicture.arrayBuffer()));
+  const adminSees = async () => (await ruben.json("GET", `/api/library/${bracket}`)).body;
+  check("it starts with three open edges", (await adminSees()).file.mesh.openEdges === 3);
+
+  const second = threeMfBox(60, 40, 12);
+  const good = { expectedSha256: sha256(first), note: "Closed the hole, and wider" };
+  const filesBefore = await libraryFiles();
+  const unchanged = async () =>
+    JSON.stringify(await db.libraryModel.findUniqueOrThrow({ where: { id: bracket } })) === JSON.stringify(firstRow) &&
+    (await db.libraryVersion.count({ where: { modelId: bracket } })) === 0 && (await libraryFiles()) === filesBefore;
+  const wrong = await put({ ...good, expectedSha256: sha256(second) }, second, "part.3mf");
+  check("the wrong digest: 409, which says to read the entry again",
+        wrong.status === 409 && /read the entry again/i.test(wrong.body?.error), `${wrong.status} ${JSON.stringify(wrong.body)}`);
+  const badPuts: Array<[string, number, unknown]> = [
+    ["no digest", 400, modelForm({ note: good.note }, second, "part.3mf")],
+    ["one that is not a digest", 400, modelForm({ ...good, expectedSha256: "abc123" }, second, "part.3mf")],
+    ["no note", 400, modelForm({ expectedSha256: good.expectedSha256 }, second, "part.3mf")],
+    ["an empty note", 400, modelForm({ ...good, note: "  " }, second, "part.3mf")],
+    ["a note of two lines", 400, modelForm({ ...good, note: "Wider\nand taller" }, second, "part.3mf")],
+    ["a note of 201 characters", 400, modelForm({ ...good, note: "x".repeat(201) }, second, "part.3mf")],
+    ["no file", 400, modelForm(good)],
+    ["a body that is not a form", 400, good],
+    ["a file that is not a model", 422, modelForm(good, new TextEncoder().encode("hello there"))],
+    ["an STL that says it is a 3MF", 422, modelForm(good, stlBox(5, 5, 5), "part.3mf")],
+  ];
+  for (const [what, status, body] of badPuts) {
+    const r = await helper("PUT", `library/${bracket}/model`, body);
+    check(`${what}: ${status}`, r.status === status && typeof r.body?.error === "string", `${r.status} ${JSON.stringify(r.body)}`);
+  }
+  check("and after all of those the entry is as it was, with no file left over", await unchanged());
+
+  // A row in the way of the one the replacement writes, so the write fails
+  // after the new file is on the disk.
+  const planted = await db.libraryVersion.create({
+    data: { modelId: bracket, version: 1, sha256: "0".repeat(64), fileSize: 1, storageKey: "library/planted.stl", createdAt: new Date() },
+  });
+  const failed = await put(good, second, "part.3mf");
+  await db.libraryVersion.delete({ where: { id: planted.id } });
+  check("a write that fails is a 500, and leaves the entry and the disk as they were", failed.status === 500 && (await unchanged()),
+        `status ${failed.status}`);
+
+  const replaced = await put({ ...good, expectedSha256: good.expectedSha256.toUpperCase() }, second, "whatever (2).3mf");
+  const now = replaced.body?.model;
+  check("the right digest replaces it, under the same number",
+        replaced.status === 200 && now.id === bracket && now.version === 2 && now.sha256 === sha256(second), `${replaced.status} ${JSON.stringify(replaced.body)}`);
+  check("the answer is the entry as it reads back", JSON.stringify(now) === JSON.stringify((await reads()).body));
+  check("the versions are newest first, each with its note and digest",
+        now?.versions.length === 2 && now.versions[0].version === 2 && now.versions[0].note === good.note && now.versions[0].sha256 === sha256(second) &&
+        now.versions[0].createdAt > now.createdAt && JSON.stringify(now.versions[1]) === JSON.stringify(v1.versions[0]), JSON.stringify(now?.versions));
+  check("the name, type, size and dimensions are the new file's",
+        now?.file.filename === "shelf-bracket.3mf" && now.file.mimeType === "model/3mf" && now.file.size === second.length &&
+        now.file.dims !== v1.file.dims && /60 × 40 × 12/.test(now.file.dims), JSON.stringify(now?.file));
+  check("so are the counted edges", (await adminSees()).file.mesh.openEdges === 0, JSON.stringify((await adminSees()).file));
+  check("what the entry says is not changed by it", now?.title === "Shelf bracket" && now.license === "CC0");
+  const secondPicture = await aylaB.raw(`${APP}/api/library/${bracket}/picture`, { headers: { "if-none-match": firstPicture.headers.get("etag") ?? "" } });
+  check("a browser that kept the old picture is sent the new one",
+        secondPicture.status === 200 && sha256(new Uint8Array(await secondPicture.arrayBuffer())) !== firstPng, `status ${secondPicture.status}`);
+  check("a member downloads the new file", sha256(await bytesOf(jonasB, `/api/library/${bracket}/model`)) === sha256(second));
+  const files = await libraryFiles();
+  check("the old file and its picture are still on the disk", filesBefore.split("\n").every((f) => files.split("\n").includes(f)));
+  check("the open ticket has the file it was opened with, and is not touched",
+        JSON.stringify(await storyRow(ticket.id)) === JSON.stringify(ticket) && sha256(await bytesOf(aylaB, `/api/models/${ticket.id}`)) === sha256(first));
+  const later = await helper("POST", "requests", { personId: ayla.id, libraryId: bracket, ...WISH });
+  check("one opened after it has the new file", sha256(await bytesOf(aylaB, `/api/models/${later.body?.request?.id}`)) === sha256(second));
+
+  const putRow = await db.auditEvent.findFirst({ where: { action: "library.replaced", subject: `library:${bracket}` } });
+  const putDetail = (putRow?.detail ?? {}) as Record<string, unknown>;
+  check("the trail has the version, both digests, the note, and that the token did it",
+        putRow?.actorId === null && putRow?.actorEmail === "request token" && putDetail.version === 2 && putDetail.note === good.note &&
+        putDetail.fromSha256 === sha256(first) && putDetail.sha256 === sha256(second), JSON.stringify(putRow));
+  check("and none for the ones that were refused",
+        (await db.auditEvent.count({ where: { action: "library.replaced", subject: `library:${bracket}` } })) === 1);
+
+  const same = await put({ expectedSha256: sha256(second), note: "The same again" }, second, "part.3mf");
+  check("the file it already has makes no version",
+        same.status === 200 && JSON.stringify(same.body.model) === JSON.stringify(now) && (await libraryFiles()) === files, `${same.status} ${JSON.stringify(same.body)}`);
+
+  const rivals = [stlBox(10, 10, 10), stlBox(11, 11, 11)];
+  const { results: outcome, waiting } = await atOnce(bracket, () =>
+    rivals.map((file, i) => put({ expectedSha256: sha256(second), note: `Rival ${i}` }, file)));
+  check("two at once really were at once", waiting === 2, `${waiting} waiting`);
+  check("one replaces it and the other is told to read it again",
+        outcome.map((r) => r.status).sort().join() === "200,409" && /read the entry again/i.test(outcome.find((r) => r.status === 409)?.body?.error ?? ""),
+        JSON.stringify(outcome.map((r) => [r.status, r.body?.error])));
+  const won = outcome.findIndex((r) => r.status === 200);
+  const afterRace = (await reads()).body;
+  check("there is one new version, and it is the winner's",
+        afterRace.version === 3 && afterRace.versions.length === 3 && won >= 0 && afterRace.sha256 === sha256(rivals[won]!), JSON.stringify(afterRace));
+  // The winner's model and its picture.
+  check("and the loser's file is gone", (await libraryFiles()).split("\n").length === files.split("\n").length + 2);
+
+  // ------------------------------------------------------------------
+  section("what it did not add, it cannot change");
+  const upload = async (title: string) => {
+    const r = await ruben.raw(`${APP}/api/library`, { method: "POST", body: modelForm({ title }, stlBox(9, 9, 9)) });
+    return ((await r.json()) as { model: { id: number } }).model.id;
+  };
+  const foreignEntry = await upload("Door wedge");
+  const wedge = await db.libraryModel.findUniqueOrThrow({ where: { id: foreignEntry } });
+  for (const [what, r] of Object.entries({
+    "what an admin's entry says": await patch({ title: "Mine now" }, foreignEntry),
+    "its file": await put({ expectedSha256: sha256(stlBox(9, 9, 9)), note: "Mine now" }, second, "part.3mf", foreignEntry),
+  })) check(`${what}: 403, with the reason`, r.status === 403 && /added/.test(r.body?.error ?? ""), `${r.status} ${JSON.stringify(r.body)}`);
+  check("it can still read it, versions and all", (await reads(foreignEntry)).body?.versions?.length === 1);
+  check("and it is as it was",
+        JSON.stringify(await db.libraryModel.findUniqueOrThrow({ where: { id: foreignEntry } })) === JSON.stringify(wedge));
+  const unread = (await probe(TOKEN, TOKEN, { own: bracket, foreign: foreignEntry })).replacing;
+  check("neither that nor one that says it is a gigabyte has its body read",
+        unread.foreign?.status === 403 && !unread.foreign.read && unread.own?.status === 413 && !unread.own.read, JSON.stringify(unread));
+  await db.libraryModel.update({ where: { id: bracket }, data: { retiredAt: new Date() } });
+  const gone = [await patch({ title: "Back" }), await put({ expectedSha256: afterRace.sha256, note: "Back" }, second, "part.3mf"),
+                await patch({ title: "Nothing" }, 999_999), await put(good, second, "part.3mf", 999_999)];
+  check("a retired entry of its own and one that is not there: 404", gone.every((r) => r.status === 404), gone.map((r) => r.status).join(" "));
+
+  // ------------------------------------------------------------------
+  section("which entries count as its own, from before that was recorded");
+  const migration = readFileSync("prisma/migrations/20261228220000_library_versions/migration.sql", "utf8");
+  const backfill = migration.slice(migration.indexOf('UPDATE "libraryModel"'));
+  const tokenRow = { actorId: null, actorEmail: "request token" };
+  const leaver = await db.user.create({ data: { email: "leaver@example.com", name: "Lena Vogt", initials: "LV", role: "client", emailVerified: true } });
+  const cases: Array<[string, boolean, Array<{ actorId: string | null; actorEmail: string | null; at?: Date }>]> = [
+    ["the token added it", true, [tokenRow]],
+    ["an admin did", false, [{ actorId: admin.id, actorEmail: admin.email }]],
+    ["somebody whose account is gone did", false, [{ actorId: leaver.id, actorEmail: leaver.email }]],
+    ["the trail does not say", false, []],
+    ["the trail names nobody", false, [{ actorId: null, actorEmail: null }]],
+    ["the trail says both", false, [tokenRow, { actorId: admin.id, actorEmail: admin.email }]],
+    ["the row is older than the entry", false, [{ ...tokenRow, at: new Date(Date.now() - 86_400_000) }]],
+  ];
+  const staged: number[] = [];
+  for (const [i, [title, , rows]] of cases.entries()) {
+    const { id: at } = await db.libraryModel.create({
+      data: { title, filename: "old.stl", fileSize: 1, mimeType: "model/stl", storageKey: `library/staged-${i}.stl` },
+    });
+    staged.push(at);
+    for (const who of rows) await db.auditEvent.create({ data: { action: "library.added", subject: `library:${at}`, ...who } });
+  }
+  await db.user.delete({ where: { id: leaver.id } });
+  await db.libraryModel.updateMany({ data: { tokenAdded: false } });
+  await db.$executeRawUnsafe(backfill);
+  for (const [i, [title, own]] of cases.entries()) {
+    const found = await db.libraryModel.findUniqueOrThrow({ where: { id: staged[i]! } });
+    check(`${title}: ${own ? "its own" : "not its own"}`, found.tokenAdded === own);
+  }
+  check("and of the ones added here, those it added",
+        (await db.libraryModel.findMany({ where: { id: { in: [clip, bracket, foreignEntry] } }, orderBy: { id: "asc" } }))
+          .map((e) => e.tokenAdded).join() === "true,true,false");
+  await db.libraryModel.deleteMany({ where: { id: { in: [...staged, bracket, foreignEntry] } } });
+  await db.story.deleteMany({ where: { id: { in: [ticket.id, later.body?.request?.id] } } });
+
+  // ------------------------------------------------------------------
   section("what it refuses to open");
   await db.libraryModel.update({ where: { id: hook }, data: { retiredAt: new Date() } });
   const tickets = await db.story.count();
@@ -383,8 +609,8 @@ async function main() {
     ...["approve", "advance", "decline", "flag", "withdraw", "comments", "priority", "requeue", "model"]
       .flatMap((verb): Array<[string, string, unknown?]> => [["POST", `requests/${id}/${verb}`, { reason: "no", body: "hello" }], ["GET", `requests/${id}/${verb}`]]),
     ["DELETE", `requests/${id}`], ["PATCH", `requests/${id}`, { status: "Accepted" }], ["PUT", `requests/${id}`, { status: "Accepted" }],
-    ["PATCH", `library/${clip}`, { title: "Mine now", retired: true }], ["DELETE", `library/${clip}`],
-    ["GET", `library/${clip}/model`], ["POST", `library/${clip}/request`, WISH],
+    ["DELETE", `library/${clip}`], ["PUT", `library/${clip}`, { retired: true }], ["POST", `library/${clip}/versions`, { version: 1 }],
+    ["GET", `library/${clip}/versions`], ["DELETE", `library/${clip}/versions`], ["GET", `library/${clip}/model`], ["DELETE", `library/${clip}/model`], ["POST", `library/${clip}/request`, WISH],
     ["POST", "people", { email: "new@office.example" }], ["PATCH", `people/${ayla.id}`, { role: "admin" }], ["POST", "invites", { email: "new@office.example" }],
     ["POST", "options", { buildVolume: null }],
   ];
@@ -401,6 +627,7 @@ async function main() {
     ["POST", `/api/stories/${id}/priority`, { priority: "high" }], ["POST", `/api/stories/${id}/requeue`, {}],
     ["GET", "/api/library"], ["GET", `/api/library/${clip}`], ["POST", "/api/library", { storyId: id, title: "Copied" }],
     ["PATCH", `/api/library/${clip}`, { retired: true }], ["POST", `/api/library/${clip}/request`, WISH],
+    ["PUT", `/api/library/${clip}/model`, {}], ["POST", `/api/library/${clip}/versions`, { version: 1 }],
     ["GET", `/api/library/${clip}/model`], ["GET", `/api/models/${id}`], ["GET", "/api/catalog"],
     ["GET", "/api/notifications"], ["POST", "/api/notifications/read", {}], ["POST", "/api/upload", {}],
     ["POST", "/api/import", {}], ["POST", "/api/import/files", {}], ["GET", "/api/openapi.json"],

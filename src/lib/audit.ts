@@ -66,6 +66,8 @@ export type AuditAction =
   // the library
   | "library.added"
   | "library.updated"
+  | "library.replaced"
+  | "library.version_restored"
   | "library.retired"
   | "library.restored"
   // benefits (the owner-managed tip catalogue)
