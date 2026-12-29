@@ -97,7 +97,7 @@ Notable changes. Every entry names a released version; deployments pin
   any of `thingiverse`, `cults3d` and `myminifactory`, and **Search other sites
   too** shows the library's matches and then each site's, with picture, title,
   designer, licence and a link. **Request** on a Thingiverse model opens the form
-  with its files listed, where importing from there is on; the others open on
+  with its link filled in, where importing from there is on; the others open on
   their own site. A site that is slow or down is named and the rest still show.
   Off by default, and each site needs a credential of yours; naming one without
   it stops the app with a log line that says so. The words go to those sites and

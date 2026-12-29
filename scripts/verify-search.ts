@@ -30,6 +30,7 @@ import { ensureCredentials, signInWithPassword, usernameFor } from "./_accounts"
 
 const APP = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const STUB = process.env.SEARCH_STUB_URL ?? "http://localhost:4040";
+const IMPORT_STUB = process.env.THINGIVERSE_STUB_URL ?? "http://localhost:4030";
 const SECRETS = ["stand-in-for-an-app-token", "stand-in-for-a-cults-key", "stand-in-for-a-myminifactory-key"];
 /** The real executable, not a launcher; see `verify-passkey.ts`. */
 const CHROME =
@@ -249,6 +250,17 @@ async function main() {
   await jonasB.search("  box ");
   check("the same words again come from memory, for anybody", (await seen()).length === 3);
 
+  const sparse = cards((await aylaB.search("sparse box")).html);
+  check("a model is shown though its site left out a field that only marks it",
+        picture(sparse.get("Unrated thing")) !== null && picture(sparse.get("Unmarked object")) !== null, [...sparse.keys()].join(" | "));
+  check("but not one marked as in the store, whatever else is left out", !sparse.has("Store object"));
+  await reset();
+  const eighty = `${RUN.padEnd(79, "a")}\u{1F4E6}`;
+  const cut = await aylaB.page(`/library/search?${new URLSearchParams({ q: `${eighty}z` })}`);
+  const sentWords = (await seen()).flatMap((r) => /^\/thingiverse\/search\/([^?]+)/.exec(r.url)?.[1] ?? []).map(decodeURIComponent);
+  check("cutting the words does not cut a character in half",
+        !cut.html.includes("data-failed") && sentWords.join() === eighty, sentWords.join() || "not asked");
+
   // ------------------------------------------------------------------
   section("asking for one");
   await importing(["thingiverse"]);
@@ -345,6 +357,9 @@ async function main() {
   try {
     const page = await chrome.newPage();
     const complaints: string[] = [];
+    // Counted where they arrive, so it does not matter which side asked.
+    const lookups = async () => ((await (await fetch(`${IMPORT_STUB}/_hits`)).json()) as { api: number }).api;
+    await fetch(`${IMPORT_STUB}/_reset`, { method: "POST" });
     page.on("console", (m) => { if (m.type() === "error") complaints.push(m.text()); });
     for (const [name, value] of aylaB.jar) await page.setCookie({ name, value, url: APP });
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
@@ -362,9 +377,37 @@ async function main() {
           await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     // Not a click at a point: the passkey nudge may lie over it.
     await page.$eval('[data-site-model="763622"] a[href^="/upload"]', (a) => (a as HTMLElement).click());
+    const opensWithLink = async (how: string) => {
+      await page.waitForFunction(
+        () => (document.querySelector("#import-link") as HTMLInputElement | null)?.value.includes("thing:763622"), { timeout: 15_000 });
+      await page.waitForNetworkIdle();
+      check(`${how} has the link in the box, and nothing was looked up`, (await lookups()) === 0, `${await lookups()} requests`);
+    };
+    const boxInSight = async (screen: string) => {
+      const at = await page.$eval("#import-link", (i) => {
+        const { top, bottom } = i.getBoundingClientRect();
+        return { top, bottom, header: document.querySelector("header")!.getBoundingClientRect().bottom, screen: window.innerHeight };
+      });
+      check(`and the box is on the screen, on ${screen}`, at.top >= at.header && at.bottom <= at.screen, JSON.stringify(at));
+    };
+    await opensWithLink("the form Request opens");
+    await boxInSight("a phone");
+    const button = await page.waitForSelector("#import-link + button");
+    await button!.tap();
     await page.waitForFunction(() => document.body.textContent?.includes("box.stl"), { timeout: 15_000 });
-    check("Request opens the form with the model's files listed",
-          (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
+    check("tapping the button lists the model's files",
+          (await lookups()) > 0 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
+    for (const [screen, width, height] of [["a small one", 320, 568], ["one on its side", 844, 390]] as const) {
+      await page.setViewport({ width, height, isMobile: true, hasTouch: true });
+      await page.goto("about:blank");
+      await page.goto(`${APP}${href}`, { waitUntil: "networkidle2" });
+      await boxInSight(screen);
+    }
+    // What a link on somebody else's page would do.
+    await fetch(`${IMPORT_STUB}/_reset`, { method: "POST" });
+    await page.goto("about:blank");
+    await page.goto(`${APP}${href?.split("#")[0]}`, { waitUntil: "networkidle2" });
+    await opensWithLink("the form opened by its address");
 
     // Its file is not on the disk, so there is nothing to draw.
     await entry(`Undrawn thing ${RUN}`);
@@ -399,6 +442,8 @@ async function main() {
     console.info("  skip  the app is not running as the container ppp-app, so its log was not searched");
   } else {
     check("the log has the failures above in it", log?.includes("[search] cults3d answered 401") === true);
+    check("and that a model did not say whether it is for adults",
+          log?.includes("[search] thingiverse: 1 of 1 models had no is_nsfw") === true);
     check("and neither a credential nor anybody's words",
           log !== null && !SECRETS.some((s) => log.includes(s)) && !log.includes("hostile box") && !log.includes("hostile%20box"));
   }

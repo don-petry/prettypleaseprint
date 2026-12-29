@@ -110,6 +110,18 @@ const BEHAVIOUR = {
     cults3d: (res) => json(res, 200, wrap.cults3d([])),
     myminifactory: (res) => json(res, 200, wrap.myminifactory([])),
   },
+  // Fields left out altogether, not null: `undefined` does not survive JSON.
+  "sparse box": {
+    thingiverse: (res) => json(res, 200, wrap.thingiverse([thing(21, "Unrated thing", { is_nsfw: undefined })])),
+    myminifactory: (res) =>
+      json(res, 200, wrap.myminifactory([
+        object(21, "Unmarked object", {
+          images: [{ id: 1, thumbnail: { url: `${ORIGIN}/img/ok.png` } }],
+          licenses: [{ type: "share" }],
+        }),
+        object(22, "Store object", { licenses: [{ type: "store" }] }),
+      ])),
+  },
   // Every way one model among good ones can be wrong.
   "hostile box": {
     thingiverse: (res) =>

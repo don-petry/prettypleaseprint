@@ -945,7 +945,7 @@ with the guard removed before the check was believed.
 | The far end sends something other than a model | The bytes go through the same `inspectModel` an upload does. A web page named `.stl` is `422`, recorded as `upload.rejected` with its source, and nothing is stored. |
 | The far end sends more than it said | The download is cut off at the listed size, which is already held to the upload cap — with or without a `Content-Length` admitting it. |
 | A client names a file from a different model, or lies about its size | The listing is re-fetched server-side at import time. The client supplies two ids and nothing else is taken from it. |
-| A cross-site page drives it with a signed-in person's cookie | Both endpoints are `POST` and sit behind the same Origin check as every write — including the listing, which changes nothing but does make the server call out. |
+| A cross-site page drives it with a signed-in person's cookie | Both endpoints are `POST` and sit behind the same Origin check as every write — including the listing, which changes nothing but does make the server call out. Opening `/upload?link=…` only fills in the box; the listing waits for the button, which `npm run verify:search` asserts. |
 | The stored link becomes a `javascript:` URL on a ticket | `sourceUrl` is built from the API's id and slug, never from input, and is validated again on the way out. A hostile value written straight into the column renders as nothing. |
 | The Thingiverse token ends up somewhere other than Thingiverse's API | One function sends it, as a header, to the API's origin. The redirect to the file host is checked and then requested afresh, without it; a redirect carrying it back in its address is refused. The suite's stand-in looks for it in every request to the file host, and the suite in every answer to a browser, the trail and the app's log. |
 | Memory | An import takes one of the same two slots an upload does, and fills one pre-sized buffer rather than joining chunks. |
@@ -969,6 +969,11 @@ with the guard removed before the check was believed.
 - **`IMPORT_THINGIVERSE_BASE` does the same, and is sent the token.** Same
   reasoning, higher price: whoever sets it chooses who is given
   `THINGIVERSE_TOKEN`. Somebody who can set it can already read the token.
+- **`cdn.thingiverse.com` is what was observed, not what was promised.** It is
+  the host downloads redirect to. If that changes, importing from Thingiverse
+  stops, and the log names the host it was sent to.
+- **DNS is trusted.** The allowlist is hostnames, not addresses. Someone who
+  can answer DNS for `printables.com` on your network can already do worse.
 
 ## Searching other sites
 
@@ -992,13 +997,11 @@ by `npm run verify:search`.
   a link on another page can therefore start one in the name of whoever follows
   it. It shows them results and spends one of their twenty.
 - **The limits are in memory**, per process, and a restart forgets them.
+- **A Thingiverse model that does not say whether it is adult content is
+  shown.** Only `is_nsfw` marks one. If answers stop carrying it the filter
+  stops too, and the log says how many models came without it.
 - **`SEARCH_BASE` moves every address to one stand-in**, which is sent all three
   credentials. The reasoning is that of `IMPORT_THINGIVERSE_BASE`.
-- **`cdn.thingiverse.com` is what was observed, not what was promised.** It is
-  the host downloads redirect to. If that changes, importing from Thingiverse
-  stops, and the log names the host it was sent to.
-- **DNS is trusted.** The allowlist is hostnames, not addresses. Someone who
-  can answer DNS for `printables.com` on your network can already do worse.
 
 ## The request token
 

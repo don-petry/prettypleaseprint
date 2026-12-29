@@ -126,6 +126,8 @@ async function ask(source: SearchSource, path: string, init: RequestInit): Promi
 type Raw = { id: string; title: string; designer?: string | null; license?: string | null; url: string; image?: string | null };
 
 const Text = z.string().nullish();
+/** Only ever compared. `optional`, because a bare `z.unknown()` refuses an object without the key. */
+const Mark = z.unknown().optional();
 const Id = z.number().int().positive().max(999_999_999_999);
 
 /**
@@ -159,7 +161,7 @@ const SITES: Record<
           license: Text,
           thumbnail: Text,
           preview_image: Text,
-          is_nsfw: z.unknown(),
+          is_nsfw: Mark,
         })
         .parse(model);
       if (m.is_nsfw === true || m.is_nsfw === 1) return null;
@@ -239,13 +241,13 @@ const SITES: Record<
           name: z.string(),
           url: z.string(),
           designer: z.object({ name: Text, username: Text }).nullish(),
-          images: z.array(z.object({ is_primary: z.unknown(), thumbnail: Picture, standard: Picture })).nullish(),
+          images: z.array(z.object({ is_primary: Mark, thumbnail: Picture, standard: Picture })).nullish(),
           license: Text,
-          licenses: z.array(z.object({ type: z.string(), value: z.unknown() })).nullish(),
+          licenses: z.array(z.object({ type: z.string(), value: Mark })).nullish(),
         })
         .parse(model);
-      // `store` is how the site marks what it sells.
-      if (m.licenses?.some((l) => l.type === "store" && l.value)) return null;
+      // `store` is how the site marks what it sells. With no value, it still is.
+      if (m.licenses?.some((l) => l.type === "store" && (l.value === undefined || l.value))) return null;
       const image = m.images?.find((i) => i.is_primary === true) ?? m.images?.[0];
       return {
         id: String(m.id),
@@ -280,6 +282,11 @@ async function askSite(source: SearchSource, q: string): Promise<SiteModel[]> {
   const site = SITES[source];
   const list = site.list.safeParse(await site.ask(q));
   if (!list.success) throw new SiteFailure("unreadable");
+
+  // Shown all the same. But if the field ever goes away, so does the filter,
+  // and that should not happen without a word.
+  const unmarked = source === "thingiverse" ? list.data.filter((m) => m instanceof Object && !("is_nsfw" in m)).length : 0;
+  if (unmarked > 0) console.error(`[search] thingiverse: ${unmarked} of ${list.data.length} models had no is_nsfw`);
 
   const models: SiteModel[] = [];
   let odd = 0;
