@@ -41,7 +41,8 @@ export default async function SiteSearchPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const typed = (typeof params.q === "string" ? params.q : "").trim().slice(0, MAX_QUERY);
+  // By character, as `plainText` cuts: half an emoji cannot be put in an address.
+  const typed = [...(typeof params.q === "string" ? params.q : "").trim()].slice(0, MAX_QUERY).join("");
   const user = await requireUser(`/library/search${typed ? `?${new URLSearchParams({ q: typed })}` : ""}`);
   const sources = searchSources();
   if (sources.length === 0) notFound();
@@ -200,7 +201,8 @@ async function SiteResults({
           </p>
           {requestable && (
             <Link
-              href={`/upload?${new URLSearchParams({ link: model.url })}`}
+              // Down to the box the link is in, which a phone has below the fold.
+              href={`/upload?${new URLSearchParams({ link: model.url })}#import-link`}
               aria-label={t("requestLabel", { title: model.title })}
               className={`${primary} mb-[11px]`}
             >

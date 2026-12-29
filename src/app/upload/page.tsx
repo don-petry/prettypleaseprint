@@ -16,8 +16,9 @@ import { UploadForm } from "./upload-form";
 export const dynamic = "force-dynamic";
 
 /**
- * `?link=` opens the form with a model's page already looked up, which is how
- * a search result is requested. Only a link the form would take is passed on.
+ * `?link=` opens the form with a model's page already in the link box, which is
+ * how a search result is requested. Only a link the form would take is passed
+ * on, and nothing is looked up until the person presses the button.
  */
 export default async function UploadPage({
   searchParams,

@@ -126,6 +126,8 @@ async function ask(source: SearchSource, path: string, init: RequestInit): Promi
 type Raw = { id: string; title: string; designer?: string | null; license?: string | null; url: string; image?: string | null };
 
 const Text = z.string().nullish();
+/** Only ever compared. `optional`, because a bare `z.unknown()` refuses an object without the key. */
+const Mark = z.unknown().optional();
 const Id = z.number().int().positive().max(999_999_999_999);
 
 /**
@@ -159,7 +161,7 @@ const SITES: Record<
           license: Text,
           thumbnail: Text,
           preview_image: Text,
-          is_nsfw: z.unknown(),
+          is_nsfw: Mark,
         })
         .parse(model);
       if (m.is_nsfw === true || m.is_nsfw === 1) return null;
@@ -239,9 +241,9 @@ const SITES: Record<
           name: z.string(),
           url: z.string(),
           designer: z.object({ name: Text, username: Text }).nullish(),
-          images: z.array(z.object({ is_primary: z.unknown(), thumbnail: Picture, standard: Picture })).nullish(),
+          images: z.array(z.object({ is_primary: Mark, thumbnail: Picture, standard: Picture })).nullish(),
           license: Text,
-          licenses: z.array(z.object({ type: z.string(), value: z.unknown() })).nullish(),
+          licenses: z.array(z.object({ type: z.string(), value: Mark })).nullish(),
         })
         .parse(model);
       // `store` is how the site marks what it sells.

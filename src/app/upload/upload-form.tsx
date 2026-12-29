@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 
@@ -144,7 +144,10 @@ export function UploadForm({
   library?: FromLibrary;
   /** The sites this instance imports from. Empty hides the link step entirely. */
   importSources?: ImportSource[];
-  /** A link to start from, looked up as soon as the form opens. */
+  /**
+   * A link to start from. It fills in the box and no more: anybody can write a
+   * page that opens this one, so looking it up waits for the button.
+   */
   initialLink?: string;
 }) {
   // The words come from the `upload` group the page sends (CLIENT_GROUPS in
@@ -290,14 +293,6 @@ export function UploadForm({
       setPhase({ kind: "error", message: t("dropped") });
     }
   }
-
-  const opened = useRef(false);
-  useEffect(() => {
-    if (!initialLink || opened.current) return;
-    opened.current = true;
-    void lookUp();
-    // Once, for the link the page was opened with.
-  }, []);
 
   /**
    * Importing sends the wish and two ids; the server fetches the bytes. There
@@ -553,7 +548,9 @@ export function UploadForm({
                 void lookUp();
               }}
               placeholder={SOURCE_EXAMPLE[importSources[0]!]}
-              className="min-w-[240px] flex-1 rounded-card border-[3px] border-ink bg-porcelain px-[15px] py-[12px] text-[16px] text-ink placeholder:text-ink-3"
+              // A search result links to this box. On a phone the header stays
+              // over the top half of the screen while it has its nudge.
+              className="min-w-[240px] flex-1 scroll-mt-[65vh] rounded-card border-[3px] border-ink bg-porcelain px-[15px] py-[12px] text-[16px] text-ink placeholder:text-ink-3"
             />
             <Button
               type="button"

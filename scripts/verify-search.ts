@@ -249,6 +249,15 @@ async function main() {
   await jonasB.search("  box ");
   check("the same words again come from memory, for anybody", (await seen()).length === 3);
 
+  const sparse = cards((await aylaB.search("sparse box")).html);
+  check("a model is shown though its site left out a field that only marks it",
+        picture(sparse.get("Unrated thing")) !== null && picture(sparse.get("Unmarked object")) !== null, [...sparse.keys()].join(" | "));
+  await reset();
+  const cut = await aylaB.page(`/library/search?${new URLSearchParams({ q: `${RUN.padEnd(79, "a")}\u{1F4E6}` })}`);
+  check("cutting the words does not cut a character in half",
+        !cut.html.includes("data-failed") && (await seen()).filter((r) => r.url.startsWith("/thingiverse")).length === 1,
+        /data-failed="[^"]*"/.exec(cut.html)?.[0]);
+
   // ------------------------------------------------------------------
   section("asking for one");
   await importing(["thingiverse"]);
@@ -345,6 +354,8 @@ async function main() {
   try {
     const page = await chrome.newPage();
     const complaints: string[] = [];
+    const lookups: string[] = [];
+    page.on("request", (r) => { if (r.url().includes("/api/import")) lookups.push(`${r.method()} ${r.url()}`); });
     page.on("console", (m) => { if (m.type() === "error") complaints.push(m.text()); });
     for (const [name, value] of aylaB.jar) await page.setCookie({ name, value, url: APP });
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
@@ -362,9 +373,28 @@ async function main() {
           await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     // Not a click at a point: the passkey nudge may lie over it.
     await page.$eval('[data-site-model="763622"] a[href^="/upload"]', (a) => (a as HTMLElement).click());
+    const opensWithLink = async (how: string) => {
+      await page.waitForFunction(
+        () => (document.querySelector("#import-link") as HTMLInputElement | null)?.value.includes("thing:763622"), { timeout: 15_000 });
+      await page.waitForNetworkIdle();
+      check(`${how} has the link in the box, and nothing was looked up`, lookups.length === 0, lookups.join());
+    };
+    await opensWithLink("the form Request opens");
+    const seenAt = await page.$eval("#import-link", (i) => {
+      const { top, bottom } = i.getBoundingClientRect();
+      return { top, bottom, header: document.querySelector("header")!.getBoundingClientRect().bottom, screen: window.innerHeight };
+    });
+    check("and the box is on the screen, on a phone too",
+          seenAt.top >= seenAt.header && seenAt.bottom <= seenAt.screen, JSON.stringify(seenAt));
+    // What a link on somebody else's page would do.
+    lookups.length = 0;
+    await page.goto(`${APP}${href}`, { waitUntil: "networkidle2" });
+    await opensWithLink("the form opened by its address");
+    lookups.length = 0;
+    await page.$$eval("form button", (all) => all.find((b) => b.textContent === "Find the files")?.click());
     await page.waitForFunction(() => document.body.textContent?.includes("box.stl"), { timeout: 15_000 });
-    check("Request opens the form with the model's files listed",
-          (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
+    check("pressing the button lists the model's files",
+          lookups.length === 1 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat", lookups.join());
 
     // Its file is not on the disk, so there is nothing to draw.
     await entry(`Undrawn thing ${RUN}`);

@@ -469,9 +469,10 @@ searches in five minutes. A site that answers `429` is left alone for as long
 as it says. All of it is in memory and starts again with the app.
 
 **Requesting is importing.** On a Thingiverse result, where importing from
-there is on, **Request** opens `/upload?link=…`, which does what pasting the
-link does. The others hand no files to an app like this, so they open on their
-own site.
+there is on, **Request** opens `/upload?link=…`, which puts the link in the box.
+**Find the files** then looks it up; opening the address does not, because a
+link on any other page could open it too. The others hand no files to an app
+like this, so they open on their own site.
 
 **Not Printables.** It can be imported from, one model at a time and by link,
 and is not searched. It has no published API, and the terms of Prusa's websites,
