@@ -225,6 +225,11 @@ async function main() {
     "/api/helper/people", "/api/helper/options", "/api/helper/library", "/api/helper/library/{id}",
     "/api/helper/library/{id}/model",
     "/api/helper/requests", "/api/helper/requests/{id}",
+    // Only where PRINTER_ADDRESS is, and the first two only with both.
+    "/api/helper/requests/{id}/sliced", "/api/helper/requests/{id}/sliced/uploads/{uploadId}",
+    "/api/stories/{id}/sliced", "/api/stories/{id}/sliced/uploads/{uploadId}", "/api/stories/{id}/sliced/check",
+    "/api/stories/{id}/sliced/file", "/api/stories/{id}/sliced/picture",
+    "/api/stories/{id}/print", "/api/stories/{id}/print/cancel", "/api/stories/{id}/print/close", "/api/printer/ready",
   ]) {
     check(`it documents ${expected}`, paths.includes(expected));
   }
