@@ -1078,8 +1078,12 @@ PRINTER_ADDRESS="192.168.1.50"
 An IP address or a name, and nothing else: the ports are the protocol's own
 (TCP 3030, and UDP 3000 to ask who is there). It must be a private address, or a
 name that resolves to one, because SDCP has no password and no encryption.
-Anything else stops the app with a log line that names the variable. Give the
-printer a fixed address in your router. The app container has to reach it.
+An IP address that is not private, or a value that is not a host, stops the app
+with a log line that names the variable. A name is only looked up when the
+printer is spoken to: if it leads to an address that is not private then, nothing
+is sent, the ticket says that the printer did not answer, and the reason is in
+the server's log. Give the printer a fixed address in your router. The app
+container has to reach it.
 
 Then, on an accepted ticket, an admin
 

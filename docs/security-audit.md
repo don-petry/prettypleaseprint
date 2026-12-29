@@ -1048,7 +1048,7 @@ Added after the audit above: the first thing here that moves a machine.
 | A script starts a print | The request token can attach a file. Checking, confirming and starting take an admin's session, and there is no route under `/api/helper` for them. |
 | The file is not the one that was checked | A start names it by its digest. A new file is unchecked, a changed model makes it out of date, and the printer gets an MD5 to check what arrived. |
 | A hostile `.goo` | Read from the disk with fixed-size reads and bounded loops, to its end, before it is accepted. Its pixels are never decoded, and its picture is drawn anew. |
-| The app is pointed at another machine | The address comes from the environment alone, must be private, and is looked up once for a conversation. Ports and paths are fixed. No request, form or setting can name one. |
+| The app is pointed at another machine | The address comes from the environment alone. An IP that is not private stops the app; a name is looked up once for each conversation, and refused if it leads to one. Ports and paths are fixed. No request, form or setting can name one. |
 | The printer's address leaks | It is in no page, answer, notification or audit row, and an error never quotes it. The server's own log may. |
 | A file name reaches the printer | It is told a name made here, from the ticket and the digest. The one that was typed is only shown. |
 | Large files fill the memory or the disk | 8 MB pieces, 512 MB for a file, 4 GB for all, and removed on a rule. |

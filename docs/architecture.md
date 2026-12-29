@@ -901,7 +901,7 @@ src/lib/
   library-upload.ts      a multipart request with a model for the library: a new entry's, or an entry's new one
   request-token.ts       REQUEST_TOKEN: read, refused when too short, compared
   helper.ts              what the request token may ask for
-  printer-address.ts     PRINTER_ADDRESS: a private host, or the app does not start
+  printer-address.ts     PRINTER_ADDRESS: a host; an IP must be private at startup, a name when it is used
   sdcp.ts                the printer's protocol: reading it, sending a file, and one command
   goo.ts                 whether a sliced file is one, whole, and what it says of itself
   sliced.ts              attaching a sliced file to a ticket, and checking it
