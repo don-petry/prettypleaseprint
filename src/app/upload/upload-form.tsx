@@ -550,8 +550,8 @@ export function UploadForm({
               placeholder={SOURCE_EXAMPLE[importSources[0]!]}
               // A search result links to this box. On a phone the header stays
               // over the top half of the screen while it has its nudge, about
-              // 450px of it however small the phone.
-              className="min-w-[240px] flex-1 scroll-mt-[max(65vh,480px)] rounded-card border-[3px] border-ink bg-porcelain px-[15px] py-[12px] text-[16px] text-ink placeholder:text-ink-3"
+              // 450px of it. The cap keeps the box on a phone on its side.
+              className="min-w-[240px] flex-1 scroll-mt-[min(max(65vh,480px),calc(100vh-80px))] rounded-card border-[3px] border-ink bg-porcelain px-[15px] py-[12px] text-[16px] text-ink placeholder:text-ink-3"
             />
             <Button
               type="button"

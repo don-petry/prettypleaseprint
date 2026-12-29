@@ -997,6 +997,9 @@ by `npm run verify:search`.
   a link on another page can therefore start one in the name of whoever follows
   it. It shows them results and spends one of their twenty.
 - **The limits are in memory**, per process, and a restart forgets them.
+- **A Thingiverse model that does not say whether it is adult content is
+  shown.** Only `is_nsfw` marks one. If answers stop carrying it the filter
+  stops too, and the log says how many models came without it.
 - **`SEARCH_BASE` moves every address to one stand-in**, which is sent all three
   credentials. The reasoning is that of `IMPORT_THINGIVERSE_BASE`.
 

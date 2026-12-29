@@ -392,19 +392,22 @@ async function main() {
     };
     await opensWithLink("the form Request opens");
     await boxInSight("a phone");
-    await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true });
-    await page.goto("about:blank");
-    await page.goto(`${APP}${href}`, { waitUntil: "networkidle2" });
-    await boxInSight("a small one");
+    const button = await page.waitForSelector("#import-link + button");
+    await button!.tap();
+    await page.waitForFunction(() => document.body.textContent?.includes("box.stl"), { timeout: 15_000 });
+    check("tapping the button lists the model's files",
+          (await lookups()) > 0 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
+    for (const [screen, width, height] of [["a small one", 320, 568], ["one on its side", 844, 390]] as const) {
+      await page.setViewport({ width, height, isMobile: true, hasTouch: true });
+      await page.goto("about:blank");
+      await page.goto(`${APP}${href}`, { waitUntil: "networkidle2" });
+      await boxInSight(screen);
+    }
     // What a link on somebody else's page would do.
     await fetch(`${IMPORT_STUB}/_reset`, { method: "POST" });
     await page.goto("about:blank");
     await page.goto(`${APP}${href?.split("#")[0]}`, { waitUntil: "networkidle2" });
     await opensWithLink("the form opened by its address");
-    await page.$$eval("form button", (all) => all.find((b) => b.textContent === "Find the files")?.click());
-    await page.waitForFunction(() => document.body.textContent?.includes("box.stl"), { timeout: 15_000 });
-    check("pressing the button lists the model's files",
-          (await lookups()) > 0 && (await page.$eval("#title", (i) => (i as HTMLInputElement).value)) === "Box for a boat");
 
     // Its file is not on the disk, so there is nothing to draw.
     await entry(`Undrawn thing ${RUN}`);
@@ -439,6 +442,8 @@ async function main() {
     console.info("  skip  the app is not running as the container ppp-app, so its log was not searched");
   } else {
     check("the log has the failures above in it", log?.includes("[search] cults3d answered 401") === true);
+    check("and that a model did not say whether it is for adults",
+          log?.includes("[search] thingiverse: 1 of 1 models had no is_nsfw") === true);
     check("and neither a credential nor anybody's words",
           log !== null && !SECRETS.some((s) => log.includes(s)) && !log.includes("hostile box") && !log.includes("hostile%20box"));
   }

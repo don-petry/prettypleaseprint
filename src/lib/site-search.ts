@@ -283,6 +283,11 @@ async function askSite(source: SearchSource, q: string): Promise<SiteModel[]> {
   const list = site.list.safeParse(await site.ask(q));
   if (!list.success) throw new SiteFailure("unreadable");
 
+  // Shown all the same. But if the field ever goes away, so does the filter,
+  // and that should not happen without a word.
+  const unmarked = source === "thingiverse" ? list.data.filter((m) => m instanceof Object && !("is_nsfw" in m)).length : 0;
+  if (unmarked > 0) console.error(`[search] thingiverse: ${unmarked} of ${list.data.length} models had no is_nsfw`);
+
   const models: SiteModel[] = [];
   let odd = 0;
   for (const model of list.data.slice(0, PER_SITE)) {
