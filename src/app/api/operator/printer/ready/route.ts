@@ -14,4 +14,4 @@ export const POST = withOperatorToken(async (request, actor) => {
   const said = only(await jsonBody(request), ["plateEmpty", "resinReady", "tankReady", "confirmedAt"]);
   const { byName, createdAt, expiresAt } = await confirmPrinterReady(actor, said);
   return ok({ confirmation: { by: byName, at: createdAt.toISOString(), expiresAt: expiresAt.toISOString() } }, 201);
-});
+}, { printer: true });

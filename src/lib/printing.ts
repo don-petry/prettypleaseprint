@@ -183,8 +183,10 @@ const PRINTED_SINCE = "The printer has printed, or was changed, since the plate 
 /** Every reading is held against the live confirmation, whatever it was taken for. */
 export async function cancelIfPrinted(reading: Reading): Promise<void> {
   const confirmation = await db.printerConfirmation.findFirst({ where: live });
-  if (!confirmation || !printedSince(markOfConfirmation(confirmation), reading)) return;
-  const reason = PRINTED_SINCE;
+  if (confirmation && printedSince(markOfConfirmation(confirmation), reading)) await cancel(confirmation, PRINTED_SINCE);
+}
+
+async function cancel(confirmation: PrinterConfirmation, reason: string): Promise<void> {
   const { count } = await db.printerConfirmation.updateMany({
     where: { id: confirmation.id, ...live }, data: { cancelledAt: new Date(), cancelReason: reason },
   });
@@ -199,6 +201,65 @@ export async function cancelIfPrinted(reading: Reading): Promise<void> {
 
 /** How long ago somebody may have looked, when a tool passes their word on. */
 const TOLD_MS = 5 * 60_000;
+/**
+ * A print that began this shortly before the look counts as after it. Three
+ * clocks are compared: the printer's, ours, and that of the machine the tool is
+ * on. A print over within two minutes of its beginning is rare, and costs
+ * another look.
+ */
+const TOO_CLOSE_S = 120;
+/** From each end of a longer list. Which end is the newest is not in the text. */
+const ASKED_ABOUT = 20;
+
+/**
+ * Whether the printer began a print after somebody looked at it, when their look
+ * is from minutes ago. A reason not to count it, or null.
+ *
+ * `cancelIfPrinted` cannot tell. It compares with how the printer was when the
+ * confirmation came in, and a print that was started and stopped at the printer
+ * between the look and that is in there already. So the printer is asked when
+ * each print began. What it lists is dated by its own clock, which may be hours
+ * off, so the look is put into that clock first, by what time the printer had a
+ * moment ago. If any of it cannot be read, or makes no sense, the look does not
+ * count. A clock that was set right in between cannot always be noticed.
+ *
+ * What was on its list well before the look, going by an earlier confirmation,
+ * needs no question.
+ */
+async function printedAfter(session: PrinterSession, reading: Reading, looked: Date, but?: string): Promise<string | null> {
+  const earlier = await db.printerConfirmation.findFirst({
+    where: { printerId: reading.attributes.printerId, createdAt: { lt: new Date(looked.getTime() - TOO_CLOSE_S * 1000) } },
+    orderBy: { createdAt: "desc" },
+  });
+  const known = earlier ? markOfConfirmation(earlier) : null;
+  if (known?.history.length && reading.history.length === 0) return UNDATED;
+  const ids = [...new Set([...reading.history, reading.status.print.taskId])]
+    .filter((id) => id !== "" && id !== but && id !== known?.taskId && !known?.history.includes(id));
+  if (ids.length === 0) return null;
+  const asked = ids.length > 2 * ASKED_ABOUT ? [...ids.slice(0, ASKED_ABOUT), ...ids.slice(-ASKED_ABOUT)] : ids;
+  const tasks = await session.tasks(asked);
+  const { clock } = session;
+  if (!clock) return UNDATED;
+  const then = looked.getTime() / 1000 - clock.ours + clock.theirs;
+  const began = asked.map((id) => tasks.get(id)?.began ?? null);
+  if (began.some((at) => at !== null && at <= clock.theirs + 5 && at > then - TOO_CLOSE_S)) return STARTED_SINCE;
+  return began.some((at) => at === null || at > clock.theirs + 5) ? UNDATED : null;
+}
+
+const STARTED_SINCE = "The printer has been started since they looked, or just before. Look at the plate again.";
+const UNDATED = "The printer does not say clearly when its last prints began, so it cannot be told whether they looked after those. " +
+  "Look at the plate, and confirm on the ticket’s page.";
+
+/**
+ * The same for a confirmation that is about to be used. For one from the button
+ * there is nothing to ask: its look counts from when it came in.
+ */
+export async function lookProblem(session: PrinterSession, reading: Reading, c: PrinterConfirmation, but?: string): Promise<string | null> {
+  const looked = new Date(c.expiresAt.getTime() - CONFIRMATION_MINUTES * 60_000);
+  const no = looked < c.createdAt ? await printedAfter(session, reading, looked, but) : null;
+  if (no === STARTED_SINCE) await cancel(c, PRINTED_SINCE);
+  return no;
+}
 
 /**
  * When they looked at the printer. Now, for somebody pressing the button. A
@@ -217,7 +278,7 @@ function lookedAt(actor: Actor, raw: unknown, now: Date): Date | string {
 const READY_CHECKS = ["plateEmpty", "resinReady", "tankReady"] as const;
 
 /** Audits the refusal and gives it back to be thrown. */
-export async function refused(actor: Actor, subject: string, what: "start" | "confirm" | "job" | "seen" | "done" | "note", status: number, reason: string) {
+export async function refused(actor: Actor, subject: string, what: "start" | "confirm" | "job" | "seen" | "finished" | "done" | "note", status: number, reason: string) {
   await record({ action: "print.refused", actor, subject, detail: { what, reason } });
   return problem(status, reason);
 }
@@ -244,13 +305,17 @@ export async function confirmPrinterReady(actor: Actor, body: Record<string, unk
   }
 
   let reading: Reading;
+  let since: string | null;
   try {
-    reading = await converse(read);
+    ({ reading, since } = await converse(async (session) => {
+      const reading = await read(session);
+      return { reading, since: actor.via && !notReady(reading.status) ? await printedAfter(session, reading, looked) : null };
+    }));
   } catch (error) {
     if (error instanceof Refusal) throw await refused(actor, "printer", "confirm", 502, error.message);
     throw error;
   }
-  const no = notReady(reading.status) ?? unsuitable(reading.attributes);
+  const no = notReady(reading.status) ?? unsuitable(reading.attributes) ?? since;
   if (no) {
     await cancelIfPrinted(reading);
     throw await refused(actor, "printer", "confirm", 409, no);
@@ -326,8 +391,9 @@ async function printerAllows(session: PrinterSession, sliced: SlicedFile): Promi
       `${attributes.resolution.replace("x", " by ")}. Slice it for this printer.`,
     );
   }
-  const confirmation = confirmationProblem(await latestConfirmation());
-  if (confirmation) throw new Refusal(confirmation);
+  const confirmation = await latestConfirmation();
+  const unconfirmed = confirmationProblem(confirmation) ?? await lookProblem(session, reading, confirmation!);
+  if (unconfirmed) throw new Refusal(unconfirmed);
   return reading;
 }
 
@@ -705,6 +771,8 @@ async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promi
       data: { state: "printing", taskId, reason: null, endedAt: new Date() },
     });
     if (count === 0) return null;
+    // One that was attached from elsewhere and never seen has lost its place.
+    await tx.printJob.updateMany({ where: { storyId: start.storyId, state: "attached" }, data: { state: "replaced", endedAt: new Date() } });
     const accepted = { id: start.storyId, status: "Accepted" } as const;
     const story = await tx.story.findFirst({ where: accepted, select: { title: true, uploaderId: true } });
     const { count: moves } = await tx.story.updateMany({ where: accepted, data: { status: "Printing" } });

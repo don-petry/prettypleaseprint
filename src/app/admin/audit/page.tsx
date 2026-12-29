@@ -61,7 +61,7 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
       "printer.confirmed", "printer.confirmation_cancelled",
       "print.requested", "print.refused", "print.commanded", "print.started",
       "print.unknown", "print.called_off", "print.closed",
-      "print.attached", "print.seen", "print.finished", "print.failed", "print.cancelled",
+      "print.attached", "print.seen", "print.finished", "print.good", "print.failed", "print.cancelled",
       "operator.refused",
     ],
   },

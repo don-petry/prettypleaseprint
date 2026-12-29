@@ -535,12 +535,22 @@ token on the audit row, and asks for two things a person at a button need not sa
 when they looked at the plate, and a name for the start, so that a retry is not
 another one.
 
+**A look that is told afterwards is held against the printer's own list.** The
+button's look counts from the moment it is pressed, and the printer is read right
+then. A tool's is from minutes before, and a print started and stopped at the
+printer's screen in between would be part of what is read. So the app asks when
+each print began that an earlier confirmation did not already have. The printer
+dates them by its own clock, so the look is moved into that clock by the time on
+the status it sent. Two minutes are left for the clocks to disagree. A date that is
+missing, impossible or in the future refuses the look. The same is asked again
+when the confirmation is about to be spent.
+
 **What a ticket's print is doing is the printer's to say.** `src/lib/print-job.ts`
 keeps one row for each print by the printer's task id, for one that was sent from
-elsewhere and for how any of them ended. It moves a ticket to Printing or to Done
-only after asking the printer about that task and that file. Done goes through
-Delivery on the way, because the flow has no other. It means that the printer
-finished: it reports a failed print as complete too.
+elsewhere and for how any of them ended. It moves a ticket to Printing or to
+Delivery only after asking the printer about that task and that file. It reports a
+failed print as complete too, so Done takes a person's word that this one is not.
+A failure is written down and moves nothing: the flow goes forwards only.
 
 `npm run verify:printer` and `npm run verify:operator` drive it against
 `scripts/stubs/printer-stub.mjs`, which counts the commands it is given.

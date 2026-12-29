@@ -185,7 +185,7 @@ async function main() {
   section("off unless it is set, and set properly");
   const off = await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: TOKEN });
   check("with no OPERATOR_TOKEN every endpoint is a 404, token or not",
-        Object.keys(off.answers).length === 15 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+        Object.keys(off.answers).length === 16 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("an empty one does not match an empty header",
         Object.values((await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: "" })).answers).every((s) => s === 404));
   check("and the API document does not mention any", off.documented.length === 0, off.documented.join(" "));
@@ -198,7 +198,13 @@ async function main() {
   check("and one with a space in it", /OPERATOR_TOKEN contains/.test((await probe({ OPERATOR_TOKEN: `${TOKEN} x` })).refused ?? ""));
   const on = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: `${TOKEN}x` });
   check("with one, another is a 401 from all of them", on.refused === null && Object.values(on.answers).every((s) => s === 401), JSON.stringify(on.answers));
-  check("and the document has them", on.documented.length === 12, on.documented.join(" "));
+  check("and the document has them", on.documented.length === 13, on.documented.join(" "));
+
+  const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "" });
+  const without = Object.entries(printerless.answers).filter(([, status]) => status !== 404).map(([route]) => route).sort();
+  check("without a printer all but the first three are a 404, whatever was sent",
+        without.join() === "GET [id]/route.ts,GET admins/route.ts,POST [id]/approve/route.ts".replaceAll("[id]", "requests/[id]").split(",").sort().join() &&
+        printerless.documented.length === 3, `${without.join(" ")} ${printerless.documented.join(" ")}`);
 
   // ------------------------------------------------------------------
   section("which token opens what");
@@ -210,7 +216,8 @@ async function main() {
     ["PUT", `${here}/sliced/uploads/x?offset=0`, Buffer.alloc(1)], ["POST", `${here}/sliced/uploads/x`],
     ["POST", `${here}/sliced/check`, { sha256: sha256(file), lookedThrough: true }], ["POST", "printer/ready", looked()],
     ["GET", `${here}/print`], ["POST", `${here}/print`, { sha256: sha256(file), requestId: randomUUID() }],
-    ["POST", `${here}/job`, {}], ["POST", `${here}/job/printing`, { taskId: "x" }], ["POST", `${here}/job/done`, { taskId: "x" }],
+    ["POST", `${here}/job`, {}], ["POST", `${here}/job/printing`, { taskId: "x" }], ["POST", `${here}/job/finished`, { taskId: "x" }],
+    ["POST", `${here}/job/done`, { taskId: "x", cameOutRight: true }],
     ["POST", `${here}/job/ended`, { taskId: "x", outcome: "failed", reason: "It fell off" }],
   ];
   const everywhere = (headers: Record<string, string>) =>
@@ -240,7 +247,7 @@ async function main() {
   }
   const page = await send("GET", "/admin/settings", undefined, { "x-operator-token": TOKEN, "x-on-behalf-of": admin.id });
   check("and no page opens for it", page.status === 307, String(page.status));
-  const doors = ["approve", "sliced/check", "print", "job", "job/printing", "job/done", "job/ended"];
+  const doors = ["approve", "sliced/check", "print", "job", "job/printing", "job/finished", "job/done", "job/ended"];
   const helperDoors = await Promise.all(doors.map((d) => send("POST", `/api/helper/requests/${box.id}/${d}`, {}, { "x-request-token": REQUEST_TOKEN })));
   check("the request token still has no way to approve, confirm, start or move", all(helperDoors, 404), codes(helperDoors));
   const none = ["decline", "advance", "flag", "withdraw", "comments", "priority", "requeue", "print/cancel", "print/close", "print/pause", "print/stop", "sliced/file"];
@@ -350,6 +357,68 @@ async function main() {
   check("nothing was started by it", (await starts()) === 0 && (await db.printStart.count()) === 0);
 
   // ------------------------------------------------------------------
+  section("a look from before the last print");
+  const MIN = 60_000;
+  type Last = { beganAgo?: number; before?: Record<string, unknown>; after?: Record<string, unknown> };
+  /** One print from the printer's own screen, over by now, and then somebody's look passed on. */
+  async function lookAfter({ beganAgo = 180, before = {}, after = {} }: Last, ago = 4 * MIN) {
+    await fresh();
+    await set(before);
+    await printer("/_touch", { done: true, beganAgo });
+    await set(after);
+    return ready(looked(ago));
+  }
+  async function noGood(what: string, last: Last, words: RegExp, status = 409, ago?: number) {
+    const r = await lookAfter(last, ago);
+    const row = (await trail("print.refused")).at(-1);
+    check(what, r.status === status && words.test(r.body?.error ?? "") && (await db.printerConfirmation.count()) === 0 &&
+          row?.actorId === second.id && via(row) === BY, `${r.status} ${r.text}`);
+  }
+  const SINCE = /since they looked/, UNSURE = /cannot be told/;
+  await noGood("something was started at its own screen after they looked, and is over: refused", {}, SINCE);
+  await noGood("so it is when it was stopped", { after: { printStatus: 8 } }, SINCE);
+  await noGood("so it is when that began a minute before they looked: too close to tell", { beganAgo: 5 * 60 }, SINCE);
+  const longAgo = await lookAfter({ beganAgo: 3_600 });
+  check("one that began an hour ago is no reason", longAgo.status === 201, longAgo.text);
+  for (const [what, clock] of [["five hours behind", -5 * 3_600], ["nine hours ahead", 9 * 3_600]] as const) {
+    await noGood(`a printer whose clock is ${what}: refused all the same`, { before: { clock } }, SINCE);
+    const fine = await lookAfter({ beganAgo: 3_600, before: { clock } });
+    check("  and the one from an hour ago still is no reason", fine.status === 201, fine.text);
+  }
+  await noGood("a printer that does not say what time it has: refused", { beganAgo: 3_600, after: { clock: null } }, UNSURE);
+  await noGood("one whose clock was put back since: refused", { beganAgo: 3_600, after: { clock: -7_200 } }, UNSURE);
+  await noGood("one that had no time yet when it printed: refused", { beganAgo: 1_700_000_000 }, UNSURE);
+  const [screen] = (await printer("/_seen")).state.history as string[];
+  const kept = { name: "from-the-screen.goo", md5: "", status: 1, layer: 0 };
+  await noGood("one that does not say when the print began: refused", { after: { taskId: screen, history: [screen], tasks: { [screen!]: kept } } }, UNSURE);
+  await noGood("one that reports a last print it has no record of: refused", { beganAgo: 3_600, after: { taskId: "unheard-of" } }, UNSURE);
+  await noGood("one that does not answer about its prints: refused", { beganAgo: 3_600, after: { mute: [321] } }, /did not answer/, 502);
+  await fresh();
+  await printer("/_touch", { done: true, beganAgo: 180 });
+  for (let i = 0; i < 60; i++) await printer("/_touch", { done: true, beganAgo: 7_200 });
+  const { history: many } = (await printer("/_seen")).state as { history: string[] };
+  const atTheEnd = await ready(looked(4 * MIN));
+  await set({ history: [...many].reverse() });
+  const atTheFront = await ready(looked(4 * MIN));
+  check("among many, whichever end of the list it is at", [atTheEnd, atTheFront].every((r) => r.status === 409 && SINCE.test(r.body.error)), `${atTheEnd.text} ${atTheFront.text}`);
+
+  await lookAfter({ beganAgo: 3_600, after: { clock: null } });
+  const byHandNow = await ruben.send("POST", "/api/printer/ready", { plateEmpty: true, resinReady: true, tankReady: true });
+  check("somebody at the button looks now, by our clock, and needs none of the printer's", byHandNow.status === 201, byHandNow.text);
+  await db.printerConfirmation.updateMany({ data: { createdAt: new Date(Date.now() - 20 * MIN) } });
+  check("and what the printer had printed by then is no question for the tool either", (await ready(looked(4 * MIN))).status === 201);
+  await set({ history: [], taskId: "" });
+  check("a list that was emptied since is", UNSURE.test((await ready(looked(4 * MIN))).body?.error ?? ""));
+
+  await fresh();
+  await printer("/_touch", { done: true, beganAgo: 3_600 });
+  await ready(looked(4 * MIN));
+  await printer("/_age", { seconds: -3_500 });
+  const corrected = await start(box.id, file);
+  check("asked again at the start: what the printer now dates after the look stops it",
+        corrected.status === 409 && SINCE.test(corrected.body.error) && (await starts()) === 0 && (await live()) === 0, corrected.text);
+
+  // ------------------------------------------------------------------
   section("not started");
   async function refusedFor(what: string, spoil: () => Promise<unknown>, words: RegExp, unspoil?: () => Promise<unknown>) {
     await fresh();
@@ -402,8 +471,12 @@ async function main() {
   const rows = await Promise.all(["print.requested", "print.commanded", "print.started"].map(async (a) => (await trail(a, storyRef(box.id))).at(-1)));
   check("each step's row has the admin and the token", rows.every((r) => r?.actorId === second.id && via(r) === BY), JSON.stringify(rows));
   await printer("/_end");
+  const soon = await ready(looked(4 * MIN));
+  check("a look from before that start does not count again once it is over", soon.status === 409 && SINCE.test(soon.body.error) && (await live()) === 0, soon.text);
+  // Now only our own record of the start tells.
+  await printer("/_age", { seconds: 3_600 });
   const stale = await ready({ ...when, confirmedAt: new Date(Date.now() - 60_000).toISOString() });
-  check("a look from before that start does not count again once it is over", stale.status === 409 && /since they looked/.test(stale.body.error) && (await live()) === 0, stale.text);
+  check("  nor by our own record of it, when the printer has the time wrong", stale.status === 409 && /since they looked/.test(stale.body.error) && (await live()) === 0, stale.text);
   await pause(50);
   check("a new look does", (await ready()).status === 201);
   const late = await start(box.id, file, name);
@@ -460,12 +533,13 @@ async function main() {
   // ------------------------------------------------------------------
   section("done, for a print started from the site");
   const task = (await tool("GET", `requests/${next.id}/print`)).body.start.taskId as string;
-  const done = (id: number, taskId: string) => tool("POST", `requests/${id}/job/done`, { taskId });
+  const finished = (id: number, taskId: string) => tool("POST", `requests/${id}/job/finished`, { taskId });
+  const done = (id: number, taskId: string, more: unknown = { cameOutRight: true }) => tool("POST", `requests/${id}/job/done`, { taskId, ...(more as object) });
   async function notDone(what: string, id: number, taskId: string, words: RegExp) {
-    const r = await done(id, taskId);
+    const r = await finished(id, taskId);
     const row = (await trail("print.refused", storyRef(id))).at(-1);
     check(what, r.status === 409 && words.test(r.body.error) && (await statusOf(id)) === "Printing" && row?.actorId === second.id && via(row) === BY &&
-          (row?.detail as { what?: string }).what === "done", `${r.status} ${r.text}`);
+          (row?.detail as { what?: string }).what === "finished", `${r.status} ${r.text}`);
   }
   const doubled = await tool("POST", `requests/${other.id}/job`, { filename: "x.goo", modelSha256: other.model, sha256: sha256(pin), taskId: task, layers: 5, exposureS: 2 });
   check("it cannot be attached as one from outside as well", doubled.status === 409 && /started from here/.test(doubled.body.error), doubled.text);
@@ -492,21 +566,37 @@ async function main() {
   await notDone("nor when another printer does", next.id, task, /Another printer/);
   await set({ board: BOARD });
   await printer("/_end");
-  const finishes = await Promise.all([done(next.id, task), done(next.id, task), done(next.id, task)]);
-  check("complete at its last layer: Done, once", all(finishes, 200) && finishes.filter((r) => r.body.moved).length === 1 &&
-        finishes.every((r) => r.body.job.state === "finished" && r.body.job.lastLayer === 5) && (await statusOf(next.id)) === "Done", finishes.map((r) => r.text).join("\n"));
-  const path = (await trail("story.status_changed", storyRef(next.id))).slice(-2);
-  check("by the flow's own steps, each with who, the token and what it means",
-        path.map((e) => (e.detail as { to: string }).to).join() === "Delivery,Done" &&
-        path.every((e) => e.actorId === second.id && via(e) === BY && /Nobody has said how it came out/.test(JSON.stringify(e.detail))), JSON.stringify(path));
+  const tooSoon = await done(next.id, task);
+  check("somebody's word alone does not make it Done", tooSoon.status === 409 && /not said/.test(tooSoon.body.error) && (await statusOf(next.id)) === "Printing", tooSoon.text);
+  const finishes = await Promise.all([finished(next.id, task), finished(next.id, task), finished(next.id, task)]);
+  check("complete at its last layer: Delivery, once, and no further", all(finishes, 200) && finishes.filter((r) => r.body.moved).length === 1 &&
+        finishes.every((r) => r.body.job.state === "finished" && r.body.job.lastLayer === 5) && (await statusOf(next.id)) === "Delivery", finishes.map((r) => r.text).join("\n"));
+  const step = (await trail("story.status_changed", storyRef(next.id))).at(-1);
+  check("the trail has who, the token and what it means", (step?.detail as { to?: string })?.to === "Delivery" &&
+        step?.actorId === second.id && via(step) === BY && /Nobody has said how it came out/.test(JSON.stringify(step.detail)), JSON.stringify(step));
   check("the trail has what the printer said", ((await trail("print.finished", storyRef(next.id))).at(-1)?.detail as { lastLayer?: number })?.lastLayer === 5);
   check("the requester is told that the printer finished, not that it is good",
-        (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "only a look at it tells" } } })) === 1);
-  check("asked again it is Done still", (await done(next.id, task)).body.moved === null);
+        (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "Somebody still has to look" } } })) === 1 &&
+        (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "Done" } } })) === 0);
   const adminPage = (await ruben.send("GET", `/story/${next.id}`)).text;
   check("the ticket says so to an admin, and the requester's page has none of it",
         adminPage.includes('data-print-job="finished"') && adminPage.includes("reports that for a failed print too") &&
         !/data-print-job|data-print-panel/.test((await aylaB.send("GET", `/story/${next.id}`)).text));
+
+  for (const [what, more] of Object.entries({ "not said": {}, "said to be false": { cameOutRight: false }, "only like true": { cameOutRight: "true" }, "said with more": { cameOutRight: true, status: "Done" } })) {
+    const r = await done(next.id, task, more);
+    check(`not Done when "it came out right" is ${what}`, r.status === 400 && (await statusOf(next.id)) === "Delivery", r.text);
+  }
+  const notThat = await done(next.id, "another-task");
+  check("nor for another print", notThat.status === 409 && (await statusOf(next.id)) === "Delivery", notThat.text);
+  const right = await Promise.all([done(next.id, task), done(next.id, task), done(next.id, task)]);
+  check("an admin saw that it came out right: Done, once", all(right, 200) && right.filter((r) => r.body.moved).length === 1 && (await statusOf(next.id)) === "Done", right.map((r) => r.text).join("\n"));
+  const good = await trail("print.good", storyRef(next.id));
+  const last = (await trail("story.status_changed", storyRef(next.id))).at(-1);
+  check("the trail has whose word that is, once", good.length === 1 && good[0]!.actorId === second.id && via(good[0]) === BY &&
+        (last?.detail as { from?: string; to?: string })?.from === "Delivery" && (last?.detail as { to?: string }).to === "Done" && via(last) === BY, JSON.stringify([good, last]));
+  check("and the requester is told", (await db.notification.count({ where: { recipientId: ayla.id, storyId: next.id, text: { contains: "Done" } } })) === 1);
+  check("asked again both change nothing", (await done(next.id, task)).body.moved === null && (await finished(next.id, task)).body.moved === null && (await statusOf(next.id)) === "Done");
 
   // ------------------------------------------------------------------
   section("a print sent from outside the site");
@@ -556,6 +646,13 @@ async function main() {
   });
   await notSeen("not when it was complete before anybody asked", /not printing/, async () => { await ready(); const t = await outside(); await printer("/_end"); return t; });
   await notSeen("not when the printer does not answer", /did not answer/, async () => { await ready(); const t = await outside(); await set({ offline: true }); return t; });
+  await notSeen("not when the printer now dates an earlier print after their look", /since they looked/, async () => {
+    await printer("/_touch", { done: true, beganAgo: 3_600 });
+    await ready(looked(4 * MIN));
+    await printer("/_age", { seconds: -3_500 });
+    return outside();
+  });
+  check("  and that look does not count for anything else", (await live()) === 0);
   const paused = await notSeen("not while it is paused", /not printing it at this moment/, async () => { await ready(); const t = await outside(); await set({ printStatus: 6 }); return t; });
   await set({ printStatus: 3 });
   await notDone_attached(paused);
@@ -584,13 +681,14 @@ async function main() {
         all([await ended(ext.id, paused, "failed", ""), await ended(ext.id, paused, "done", "All good")], 400));
   const note = await ended(ext.id, paused, "failed", "Came off the plate at layer 12");
   const noteRow = (await trail("print.failed", storyRef(ext.id))).at(-1);
-  check("a failed print is noted, and the ticket stays Printing", note.body?.job?.state === "failed" && (await statusOf(ext.id)) === "Printing" &&
+  check("a failed print is noted, and the ticket stays where the flow has it", note.body?.job?.state === "failed" && (await statusOf(ext.id)) === "Printing" &&
         noteRow?.actorId === second.id && via(noteRow) === BY && /layer 12/.test(JSON.stringify(noteRow.detail)), note.text);
   check("the same again is the same note", (await ended(ext.id, paused, "failed", "Came off the plate at layer 12")).status === 200 && (await trail("print.failed", storyRef(ext.id))).length === 1);
   check("the ticket shows it", (await ruben.send("GET", `/story/${ext.id}`)).text.includes("Came off the plate at layer 12"));
   await printer("/_end");
   await notDone("a print that was noted as failed is not Done, whatever the printer says", ext.id, paused, /is failed/);
 
+  await printer("/_age", { seconds: 3_600 });
   await pause(50);
   check("the next try needs its own look at the plate", (await ready()).status === 201);
   const second1 = await outside();
@@ -599,11 +697,16 @@ async function main() {
   check("and is followed on the same ticket", third.status === 200 && third.body.job.state === "printing" && third.body.moved === null && (await statusOf(ext.id)) === "Printing", third.text);
   await printer("/_end");
   await outside("somebody-elses.goo", 7);
-  const byRecord = await done(ext.id, second1);
-  check("another print since: its record of this one is enough", byRecord.status === 200 && byRecord.body.moved?.to === "Done" && (await statusOf(ext.id)) === "Done", byRecord.text);
+  const byRecord = await finished(ext.id, second1);
+  check("another print since: its record of this one is enough", byRecord.status === 200 && byRecord.body.moved?.to === "Delivery" && (await statusOf(ext.id)) === "Delivery", byRecord.text);
   const once = (await trail("print.finished", storyRef(ext.id))).length;
-  await done(ext.id, second1);
+  await finished(ext.id, second1);
   check("asked again it changes nothing", once === 1 && (await trail("print.finished", storyRef(ext.id))).length === 1);
+  const bent = await ended(ext.id, second1, "failed", "Complete, it said. The plate was empty");
+  check("the printer said complete and somebody sees that it failed: noted, with the layer it claimed",
+        bent.body?.job?.state === "failed" && bent.body.job.lastLayer === 40 && (await trail("print.failed", storyRef(ext.id))).length === 2, bent.text);
+  const never = await done(ext.id, second1);
+  check("  and then no word makes it Done", never.status === 409 && /is failed/.test(never.body.error) && (await statusOf(ext.id)) === "Delivery", never.text);
   await fresh();
   const cancelled = await ticket("Coat peg", "Printing");
   await ready();
@@ -613,6 +716,22 @@ async function main() {
   await set({ offline: true });
   check("a cancelled one can be noted with the printer off", (await ended(cancelled.id, peg, "cancelled", "Out of resin")).body?.job?.state === "cancelled");
   await set({ offline: false });
+
+  // ------------------------------------------------------------------
+  section("attached from outside, and started here after all");
+  await fresh();
+  const both = await ticket("Hinge");
+  await attach(both, pin);
+  await checkIt(both.id, pin);
+  await job(both.id, { ...slice, modelSha256: both.model, taskId: "sent-elsewhere" });
+  await ready();
+  await start(both.id, pin);
+  await until(both.id, ["printing", "failed", "unknown"]);
+  const now = (await tool("GET", `requests/${both.id}/print`)).body;
+  const shown = (await ruben.send("GET", `/story/${both.id}`)).text;
+  check("the ticket shows the print that is on, and the other is out of the way", now.start.state === "printing" && now.job === null &&
+        /data-print-panel="printing"/.test(shown) && !shown.includes("data-print-job") &&
+        (await db.printJob.findUniqueOrThrow({ where: { taskId: "sent-elsewhere" } })).state === "replaced", JSON.stringify(now));
 
   // ------------------------------------------------------------------
   section("the database, by itself");

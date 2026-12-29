@@ -14,7 +14,7 @@ import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 import { printerConfigured } from "@/lib/printer-address";
 import { ON_BEHALF_OF_HEADER } from "@/lib/operator";
 import { OPERATOR_TOKEN_HEADER, operatorToken } from "@/lib/operator-token";
-import { PrintJobSchema, PrintNoteSchema } from "@/lib/print-job";
+import { PrintJobSchema, PrintGoodSchema, PrintNoteSchema } from "@/lib/print-job";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
 /**
@@ -1219,8 +1219,9 @@ function operatorPaths(printer: boolean) {
         ...common,
         summary: "Say that an admin found the plate clear and the printer ready",
         description:
-          "All three, and when they looked: five minutes ago at most, and after the last start. It counts for one " +
-          "print, for half an hour from then, and starts nothing.",
+          "All three, and when they looked: five minutes ago at most, and after the printer last began a print, wherever that " +
+          "was started. The printer is asked when that was, and if it does not say clearly the look does not count. It counts " +
+          "for one print, for half an hour from then, and starts nothing.",
         requestBody: body({
           type: "object",
           required: ["plateEmpty", "resinReady", "tankReady", "confirmedAt"],
@@ -1240,7 +1241,7 @@ function operatorPaths(printer: boolean) {
             },
           }),
           "400": errorResponse("Something was not said, or they looked too long ago."),
-          "409": errorResponse("The printer is not idle, or has been started since they looked."),
+          "409": errorResponse("The printer is not idle, has been started since they looked, or does not say clearly when it last was."),
           "502": errorResponse("The printer did not answer."),
           ...errors,
         },
@@ -1298,23 +1299,37 @@ function operatorPaths(printer: boolean) {
         responses: { "200": json("It is.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
       },
     },
-    [`${base}/job/done`]: {
+    [`${base}/job/finished`]: {
       post: {
         ...common,
-        summary: "Move the ticket to Done, if the printer finished it",
+        summary: "Move the ticket to Delivery, if the printer finished it",
         description:
           "The app asks the printer. It has to say that this task, of that file, completed at its last layer. Works for " +
-          "a print started from the site too. **It means that the printer finished, not that the print is good.**",
+          "a print started from the site too. **It means that the printer finished, not that the print is good**, so it " +
+          "goes no further than this.",
         parameters: [storyIdParam],
         requestBody: task,
         responses: { "200": json("It did.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
+      },
+    },
+    [`${base}/job/done`]: {
+      post: {
+        ...common,
+        summary: "Move the ticket to Done, because an admin saw that the print came out right",
+        description: "From `Delivery`, after `job/finished`. A person's word, and it has to be said: a printer reports a failed print as complete too.",
+        parameters: [storyIdParam],
+        requestBody: body(jsonSchema(PrintGoodSchema)),
+        responses: {
+          "200": json("It is.", { type: "object", properties: { job: JOB_SCHEMA, moved } }),
+          "400": errorResponse("It was not said."), ...refusal, ...errors,
+        },
       },
     },
     [`${base}/job/ended`]: {
       post: {
         ...common,
         summary: "Note that a print failed or was cancelled",
-        description: "A person's word. The ticket stays `Printing`, and another print can be attached to it.",
+        description: "A person's word, also for one that the printer called complete. The ticket stays where it is. While that is `Printing`, another print can be attached to it.",
         parameters: [storyIdParam],
         requestBody: body(jsonSchema(PrintNoteSchema)),
         responses: { "200": json("Noted.", { type: "object", properties: { job: JOB_SCHEMA } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },

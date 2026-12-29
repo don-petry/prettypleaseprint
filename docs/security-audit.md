@@ -1076,9 +1076,10 @@ do what an admin tells it to, a start included. Every row is asserted by
 | It is used from a page, or as a session | It is `401` outside `/api/operator` in any header, and a session is `401` inside. Another site's page is refused by its Origin. |
 | Nobody answers for what it does | Every request names an active admin, looked up each time. Every row has them and `via: operator token`. Naming somebody else is refused, and that has a row too. |
 | It finds a way around a rule | There is none of its own to go around. It calls the functions the browser's buttons call, as that admin, and they decide. |
-| It says the plate is clear out of habit | All three things have to be said, with the time of the look. One from more than five minutes ago, or from before the last start, does not count. Confirming and starting are two requests. |
+| It says the plate is clear out of habit | All three things have to be said, with the time of the look. One from more than five minutes ago does not count, nor one from before the printer last began a print, at its own screen too. Where the printer does not say clearly when that was, it is refused. Confirming and starting are two requests. |
 | A retry starts a second print | A start has a `requestId`, unique in the database. The same one gives the same start, also when that failed. |
-| A ticket says Printing or Done and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
+| A ticket says Printing or Delivery and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
+| A failed print that the printer calls complete ends as Done | Done needs `cameOutRight: true` in the name of an admin, as a request of its own, with a row in the trail. |
 | It is used for more than it is for | There is no route to decline, delete, comment, change settings or people, or pause and stop the printer. A field that is not expected is refused. |
 | It leaks | It is in no answer, page, log line or audit row. The printer's address is not told to it either. |
 
@@ -1089,9 +1090,12 @@ do what an admin tells it to, a start included. Every row is asserted by
   onto whatever is on the plate. That is what it is for, and why it is a separate
   token and off.
 - **It reads any ticket**, notes included, and the admins' names and addresses.
-- **Done means that the printer finished.** Printers report a failed print as
-  complete. The trail, the ticket and the message to the requester say so, and a
-  finished ticket does not go back.
+- **Delivery by a tool means that the printer finished.** Printers report a failed
+  print as complete. The trail, the ticket and the message to the requester say so.
+  No ticket goes back, also not one whose print failed.
+- **When a print began is the printer's word, by its own clock.** One that was set
+  right between a print and a look can hide that print. So can one that dates its
+  prints and its messages differently. No printer has been tried for this yet.
 - **The sliced file's digest of a print from outside is the tool's word.** The
   printer gives a file's name and its layers, and those are compared.
 - **There is no rate limit**, as for the request token.

@@ -1170,7 +1170,8 @@ under `/api/operator`; [the API](api.md#the-operator-token) lists them. Without
 - **The rules are the browser's.** A start needs a checked file of the current
   model, a look at the plate that is live and unused, and an idle printer without
   an error. The tool has to say all three things about the plate and when they
-  looked, five minutes ago at most.
+  looked, five minutes ago at most. If the printer began a print after that, or does
+  not say clearly when its last one began, they have to look again.
 - **What it cannot do.** Decline, delete, comment, change settings, people or
   prices, pause or stop the printer, or learn its address.
 
@@ -1180,17 +1181,18 @@ and decides:
 | To | When the printer, asked at that moment, says |
 | --- | --- |
 | **Printing** | that it is printing now: for a start from the site, our file under a new task; for a print from elsewhere, the file and task that were attached, the first since a live "plate clear", which is spent by it. |
-| **Done** | that this ticket's task, of that file, is complete at its last layer. Only from Printing. |
+| **Delivery** | that this ticket's task, of that file, is complete at its last layer. Only from Printing. |
 
-> **Done by a tool means that the printer finished, not that the print is good.**
-> A printer goes on to the last layer with nothing on the plate, and then reports
-> it complete. The requester is told that the printer finished and that somebody
-> has to look. If you want Done to mean "handed over", leave this step out of the
-> tool and move the ticket by hand.
+> **Complete does not mean that the print is good.** A printer goes on to the last
+> layer with nothing on the plate, and then reports it complete. So the requester
+> is told that the printer finished and that somebody has to look, and the tool can
+> move the ticket to **Done** only by saying that a named admin saw the print come
+> out right.
 
-A print that failed is noted with a reason, on somebody's word. The ticket stays
-Printing: a tool can follow the next try on it, and the site itself starts only
-accepted tickets.
+A print that failed is noted with a reason, on somebody's word, also when the
+printer called it complete. The ticket stays where it is, because tickets only
+move forwards. A tool can follow another print on one that is Printing. The site
+itself starts only accepted tickets.
 
 To revoke the token, change or remove it and restart. The migration only adds a
 table and two columns, so the previous image runs on top of it.

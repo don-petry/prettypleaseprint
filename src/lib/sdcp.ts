@@ -78,7 +78,20 @@ const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string =>
 const whole = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null);
 
 /** What the printer keeps of a print. `status` is 1 for completed, 2 for a fault, 3 for stopped. */
-export type Task = { name: string; md5: string; status: number | null; layer: number | null };
+export type Task = {
+  name: string; md5: string; status: number | null; layer: number | null;
+  /** When it began, in seconds by the printer's own clock. Null when it does not say. */
+  began: number | null;
+};
+
+/**
+ * A time as the printer gives it. Nothing sets a printer's clock for certain,
+ * and one that was just switched on may count from 1970: that is no time.
+ */
+function seconds(v: unknown): number | null {
+  const at = whole(v);
+  return at === null || at < 1.6e9 ? null : at;
+}
 
 function readStatus(raw: unknown): Status {
   const print = isObject(raw) ? raw.PrintInfo : null;
@@ -171,6 +184,8 @@ export class PrinterSession {
   reported: string | null = null;
   /** The newest status it has sent, asked for or not. */
   latest: Status | null = null;
+  /** What time its clock had when that came, in seconds, and what ours had. */
+  clock: { theirs: number; ours: number } | null = null;
 
   private constructor(
     private readonly socket: WebSocket,
@@ -235,6 +250,8 @@ export class PrinterSession {
       this.reported = String(inner ?? "unknown").slice(0, 40);
     }
     if (kind === "status") {
+      const theirs = seconds(message.TimeStamp);
+      this.clock = theirs === null ? null : { theirs, ours: Date.now() / 1000 };
       try {
         this.latest = readStatus(message.Status);
       } catch {
@@ -319,7 +336,7 @@ export class PrinterSession {
       if (!isObject(task) || typeof task.TaskId !== "string" || typeof task.TaskName !== "string") continue;
       found.set(task.TaskId, {
         name: baseName(task.TaskName), md5: String(task.MD5 ?? "").toLowerCase(),
-        status: whole(task.TaskStatus), layer: whole(task.AlreadyPrintLayer),
+        status: whole(task.TaskStatus), layer: whole(task.AlreadyPrintLayer), began: seconds(task.BeginTime),
       });
     }
     return found;

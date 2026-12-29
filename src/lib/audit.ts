@@ -87,6 +87,7 @@ export type AuditAction =
   | "print.attached"
   | "print.seen"
   | "print.finished"
+  | "print.good"
   | "print.failed"
   | "print.cancelled"
   | "operator.refused"

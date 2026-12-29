@@ -299,8 +299,9 @@ inside.
 | `POST` | `…/{id}/print` | Start that file: `{ "sha256": "…", "requestId": "…" }`. `202`, or `409` with why not. `GET` says how it goes; `start.taskId` is the printer's id for the print. |
 | `POST` | `…/{id}/job` | A print that was sent from outside the site: `filename` on the printer, `modelSha256`, `sha256`, `taskId`, `layers`, `exposureS`, and optionally `layerHeightMm`, `bottomExposureS`, `bottomLayers`, `printSeconds`, `volumeMl`. A record; the ticket does not move. |
 | `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it. `{ job, moved }`. |
-| `POST` | `…/{id}/job/done` | `{ "taskId": "…" }`. Done, if the printer completed it. For a print started here too. `{ job, moved }`. |
-| `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. A note; the ticket stays `Printing`. |
+| `POST` | `…/{id}/job/finished` | `{ "taskId": "…" }`. `Printing` to `Delivery`, if the printer completed it. For a print started here too. `{ job, moved }`. |
+| `POST` | `…/{id}/job/done` | An admin saw the print and it came out right: `{ "taskId": "…", "cameOutRight": true }`. `Delivery` to `Done`. `{ job, moved }`. |
+| `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. Also after `job/finished`. A note; the ticket stays where it is. |
 
 ```bash
 api=https://print.example/api/operator
@@ -314,7 +315,9 @@ say printer/ready '{"plateEmpty":true,"resinReady":true,"tankReady":true,"confir
 # When they say start. Keep the id, and repeat it if no answer comes:
 id=$(uuidgen); say requests/4/print "{\"sha256\":\"$SHA\",\"requestId\":\"$id\"}"
 task=$(op requests/4/print | jq -r .start.taskId)     # once it prints
-say requests/4/job/done "{\"taskId\":\"$task\"}"       # once it has finished
+say requests/4/job/finished "{\"taskId\":\"$task\"}"   # once the printer has
+# When they have it in their hand and say that it is good:
+say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
 ```
 
 - **Asking twice is safe.** Under a `requestId` it has seen, the answer is that
@@ -322,18 +325,32 @@ say requests/4/job/done "{\"taskId\":\"$task\"}"       # once it has finished
   again after a failure, take a new one. The others find what they did the first
   time and change nothing.
 - **`confirmedAt` is when they looked**, with a time zone. Refused when it is more
-  than five minutes ago or from before the last start, so that a script cannot
-  live on one look. The half hour counts from it.
+  than five minutes ago, so that a script cannot live on one look. The half hour
+  counts from it. It is refused too when the printer began any print after it, or
+  in the two minutes before, also one started at its own screen and stopped again.
+  The printer is asked when, by its own clock. If it does not say clearly, the
+  look does not count, and an admin has to confirm on the ticket's page. All of
+  that is asked again when the confirmation is used.
 - **A print from outside needs a look as well.** Confirm the plate before sending
   the file. Once the printer has begun it, attach the record under its task id and
-  ask for `job/printing`, within the half hour. If anything else was printed in between, or
-  somebody asked the site to start another ticket meanwhile, the confirmation no
-  longer counts and the ticket has to be moved by hand.
-- **`job/done` is what the printer says.** This task, of this file, complete at its
-  last layer, by its status or by the record it keeps. It says so of a failed print
-  as well, so look before you hand it over. `409` while it still prints, when it
-  was stopped or ended early, and when it reports another print and has no record
-  of this one.
+  ask for `job/printing`, within the half hour and **before anything else that has
+  the app ask the printer**. The app cancels a confirmation as soon as it sees that
+  the printer has printed, and until `job/printing` it does not know that this
+  print is yours. Asking to start any ticket does that, and so do
+  `printer/ready`, `job/finished` and `job/ended` for another print, and
+  `job/printing` for another task. So does anything else printed in between. The
+  ticket then has to be moved by hand.
+- **`job/finished` is what the printer says.** This task, of this file, complete at
+  its last layer, by its status or by the record it keeps. `409` while it still
+  prints, when it was stopped or ended early, and when it reports another print and
+  has no record of this one.
+- **`job/done` is what a person says.** A printer reports a failed print as complete
+  as well, so its word goes no further than `Delivery`. Send `cameOutRight` only
+  when the admin named has seen this print. If it failed, that is `job/ended`, and
+  after it `job/done` is refused.
+- **Nothing goes back.** The flow has no step from `Printing` or `Delivery` to
+  `Accepted`, so the site does not start a ticket again whose print failed. While
+  it is `Printing`, another print from outside can be attached to it.
 - **Each request that asks the printer opens a connection to it**, and it has few.
   Every ten seconds or more is often enough.
 - **A field that is not in the table is `400`**, and so is one left out. Every

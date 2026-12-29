@@ -132,8 +132,9 @@ Notable changes. Every entry names a released version; deployments pin
   the print and follow it. The rules are the browser's, asking twice starts
   nothing twice, and the audit log has the admin and the token. It can also attach
   a print that was sent to the printer from elsewhere. A ticket moves to Printing
-  or Done only when the printer says so of that file. **Done then means that the
-  printer finished, not that the print is good.** The request token can do no more
+  or Delivery only when the printer says so of that file. **Done takes an admin's
+  word that the print came out right**, because a printer reports a failed one as
+  complete too. The request token can do no more
   than before. Off unless set. One additive migration. See
   [A token for a printing tool](docs/deployment.md#a-token-for-a-printing-tool).
 - **A better file for a model that is already in the library.** An admin can

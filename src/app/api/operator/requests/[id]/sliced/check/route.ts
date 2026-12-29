@@ -12,4 +12,4 @@ export const POST = withOperatorToken<{ id: string }>(async (request, actor, { i
   if (typeof sha256 !== "string") throw new StoryProblem(400, "sha256: name the sliced file they looked through.");
   if (lookedThrough !== true) throw new StoryProblem(400, "lookedThrough: true, once an admin has looked through that file.");
   return ok({ sliced: await checkSliced(actor, ticketId(id), sha256) });
-});
+}, { printer: true });

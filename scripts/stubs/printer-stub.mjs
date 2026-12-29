@@ -11,8 +11,9 @@
  *
  *   POST /_reset   as new
  *   POST /_set     change any of `fresh()` below
- *   POST /_touch   print something from its own screen, or `name` in `layers`;
- *                  {"done": true} finishes it
+ *   POST /_touch   print something from its own screen, or `name` in `layers`,
+ *                  begun `beganAgo` seconds ago; {"done": true} finishes it
+ *   POST /_age     as if every print it knows had begun `seconds` earlier
  *   POST /_end     ends what it prints: complete at its last layer, or as told by
  *                  `printStatus`, `taskStatus` and `layer`
  *   GET  /_seen    every command, file and piece, and how many were connected
@@ -51,6 +52,8 @@ const fresh = () => ({
   mute: [], noHistory: false,
   /** Says nothing to whoever asks over UDP who is there. */
   hidden: false,
+  /** Its clock, in seconds ahead of ours. Null: it does not say what time it has. */
+  clock: 0,
   /** Print from its own screen when the file has arrived, or at a start. */
   touchAfterFile: false,
 });
@@ -61,6 +64,10 @@ const open = new Set();
 const forget = () => { files = new Map(); seen = { commands: [], starts: [], files: [], pieces: 0, largestPiece: 0, mostOpen: 0, connections: 0 }; };
 forget();
 
+/** What time it is by the printer's own clock, on its messages and its prints. */
+const now = () => Math.floor(Date.now() / 1000) + (s.clock ?? 0);
+const stamp = () => (s.clock === null ? undefined : now());
+
 const status = () => ({
   Status: {
     CurrentStatus: s.machine, ReleaseFilm: s.film, TempOfUVLED: 21.5, TimeLapseStatus: 0,
@@ -69,7 +76,7 @@ const status = () => ({
       ErrorNumber: s.error, Filename: s.filename, TaskId: s.taskId,
     },
   },
-  MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000), Topic: `sdcp/status/${s.board}`,
+  MainboardID: s.board, TimeStamp: stamp(), Topic: `sdcp/status/${s.board}`,
 });
 const attributes = () => ({
   Attributes: {
@@ -77,7 +84,7 @@ const attributes = () => ({
     FirmwareVersion: "V0.0.0", Resolution: s.resolution, MainboardID: s.board, Capabilities: s.capabilities,
     SupportFileType: s.fileTypes, DevicesStatus: s.devices, RemainingMemory: s.freeBytes,
   },
-  MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000), Topic: `sdcp/attributes/${s.board}`,
+  MainboardID: s.board, TimeStamp: stamp(), Topic: `sdcp/attributes/${s.board}`,
 });
 const tellAll = (message) => { for (const c of open) send(c, message); };
 
@@ -85,10 +92,10 @@ const tellAll = (message) => { for (const c of open) send(c, message); };
 const local = (path) => (path.startsWith("/local/") ? path.slice(7) : "");
 
 /** A new print: a new task, in the list from its first moment, as recorded. */
-function begin(name, layers = files.get(name)?.layers ?? 0) {
+function begin(name, layers = files.get(name)?.layers ?? 0, beganAgo = 0) {
   const id = randomUUID();
   s.history = [id, ...s.history];
-  s.tasks[id] = { name, md5: files.get(name)?.md5 ?? "", status: 0, layer: 0 };
+  s.tasks[id] = { name, md5: files.get(name)?.md5 ?? "", status: 0, layer: 0, began: now() - beganAgo };
   Object.assign(s, { machine: [1], printStatus: 1, filename: name, taskId: id, layer: 0, layers });
   tellAll(status());
 }
@@ -140,7 +147,7 @@ function onCommand(socket, text) {
   if (cmd !== 0 && request.MainboardID !== s.board) return;
   if (s.mute.includes(cmd)) return;
   const answer = (inner) => send(socket, {
-    Id: ID, Data: { Cmd: cmd, Data: inner, RequestID, MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000) },
+    Id: ID, Data: { Cmd: cmd, Data: inner, RequestID, MainboardID: s.board, TimeStamp: stamp() },
     Topic: `sdcp/response/${s.board}`,
   });
   switch (cmd) {
@@ -148,7 +155,7 @@ function onCommand(socket, text) {
     case 1: answer({ Ack: 0 }); return send(socket, attributes());
     case 258: return answer({ Ack: 0, FileList: [{ name: "/local/some folder", type: 0 }, ...[...files.keys()].map((n) => ({ name: `/local/${n}`, type: 1 }))] });
     case 320: return answer(s.noHistory ? { Ack: 0 } : { Ack: 0, HistoryData: s.history });
-    case 321: return answer({ Ack: 0, HistoryDetailList: data.Id.map((id) => ({ TaskId: id, TaskName: `/media/disk/${s.tasks[id]?.name}`, MD5: s.tasks[id]?.md5, TaskStatus: s.tasks[id]?.status ?? 0, AlreadyPrintLayer: s.tasks[id]?.layer ?? 0 })) });
+    case 321: return answer({ Ack: 0, HistoryDetailList: data.Id.map((id) => ({ TaskId: id, TaskName: `/media/disk/${s.tasks[id]?.name}`, MD5: s.tasks[id]?.md5, TaskStatus: s.tasks[id]?.status ?? 0, AlreadyPrintLayer: s.tasks[id]?.layer ?? 0, BeginTime: s.tasks[id]?.began })) });
     case 255:
       s.machine = [0];
       answer({ Ack: 0 });
@@ -259,8 +266,9 @@ createServer(async (request, response) => {
   const said = body.length ? JSON.parse(body) : {};
   if (request.url === "/_reset") { s = fresh(); incoming = null; forget(); }
   if (request.url === "/_set") { Object.assign(s, said); if (said.offline) for (const c of open) c.destroy(); }
-  if (request.url === "/_touch") { begin(said.name ?? "from-the-screen.goo", said.layers); if (said.done) finish(); }
+  if (request.url === "/_touch") { begin(said.name ?? "from-the-screen.goo", said.layers, said.beganAgo); if (said.done) finish(); }
   if (request.url === "/_end") finish(said);
+  if (request.url === "/_age") for (const task of Object.values(s.tasks)) task.began -= said.seconds;
   response.writeHead(200, { "content-type": "application/json" })
     .end(JSON.stringify({ ...seen, open: open.size, state: s, stored: [...files.keys()] }));
 }).listen(CONTROL_PORT, () => console.info(`printer stand-in on ${PORT}, udp ${UDP_PORT}, control ${CONTROL_PORT}`));

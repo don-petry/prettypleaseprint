@@ -7,4 +7,4 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export const POST = withOperatorToken<{ id: string }>(async (request, actor, { id }) =>
-  ok({ job: await attachPrintJob(actor, ticketId(id), await jsonBody(request)) }, 201));
+  ok({ job: await attachPrintJob(actor, ticketId(id), await jsonBody(request)) }, 201), { printer: true });

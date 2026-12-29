@@ -171,7 +171,7 @@
     "storyPriority": "{actor} a mis « {title} » en {priority, select, low {priorité basse} medium {priorité normale} high {priorité haute} other {priorité {priority}}}.",
     "storyCommented": "{actor} a commenté « {title} ».",
     "printNotStarted": "L’impression de « {title} » est à vérifier : son démarrage n’a pas été constaté. Le ticket dit pourquoi.",
-    "printFinished": "L’imprimante a terminé « {title} », marqué comme terminé. C’est ce que l’imprimante a signalé ; seul un coup d’œil dit si la pièce est réussie.",
+    "printFinished": "L’imprimante signale qu’elle a terminé « {title} ». Quelqu’un doit encore regarder si la pièce est réussie.",
     "featureFiled": "{actor} a glissé une idée dans la boîte — « {title} ».",
     "featureWithdrawn": "{actor} a retiré {ref} — « {title} ».",
     "featurePriority": "{actor} a mis « {title} » en {priority, select, low {priorité basse} medium {priorité normale} high {priorité haute} other {priorité {priority}}}.",

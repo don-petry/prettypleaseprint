@@ -6,7 +6,7 @@ import { auditRow } from "@/lib/audit";
 import { notify } from "@/lib/authz";
 import { db } from "@/lib/db";
 import {
-  Refusal, cancelIfPrinted, confirmationProblem, converse, isAdmin, isTaken, jobResource, latestConfirmation, live,
+  Refusal, cancelIfPrinted, confirmationProblem, converse, isAdmin, isTaken, jobResource, latestConfirmation, live, lookProblem,
   markOfConfirmation, read, refused, type JobAbout, type Mark, type Reading,
 } from "@/lib/printing";
 import { START_UNDER_WAY, assertTransition, signature, storyRef, type Actor } from "@/lib/scope";
@@ -26,13 +26,15 @@ import { ReasonSchema, StoryProblem } from "@/lib/stories";
  *  - **To Printing**, when it says that it is printing that file under that task
  *    now, has printed nothing else since a live "plate clear", and that
  *    confirmation is spent by it.
- *  - **To Done**, from Printing alone, when it says that this task, of that
+ *  - **To Delivery**, from Printing alone, when it says that this task, of that
  *    file, completed at its last layer.
  *
  * **Complete is not good.** A printer that pulled an empty plate out of the tank
- * a thousand times reports a completed print. So Done by this means that the
- * printer finished, and the notification and the ticket say that. A print that
- * failed is told by a person, and the ticket stays where it is.
+ * a thousand times reports a completed print. So the printer's word goes no
+ * further than Delivery, and **Done** takes a person's: that they saw the print
+ * and it came out right. That one failed is a person's word too, also after the
+ * printer called it complete. It is written down, and the ticket stays where it
+ * is, because the flow only goes forwards.
  */
 
 const problem = (status: number, message: string) => new StoryProblem(status, message);
@@ -56,6 +58,10 @@ export const PrintJobSchema = z.strictObject({
   volumeMl: figure(100_000),
 });
 const TaskSchema = z.strictObject({ taskId: TaskId });
+export const PrintGoodSchema = z.strictObject({
+  taskId: TaskId,
+  cameOutRight: z.literal(true, "true, once an admin has seen the print and it came out right. If it did not, record it as failed."),
+});
 export const PrintNoteSchema = z.strictObject({
   taskId: TaskId,
   outcome: z.enum(["failed", "cancelled"], "say failed or cancelled."),
@@ -74,7 +80,7 @@ function assertAdmin(actor: Actor): void {
   if (actor.role !== "admin") throw problem(403, "Only the printer owner can do that.");
 }
 
-type What = "job" | "seen" | "done" | "note";
+type What = "job" | "seen" | "finished" | "done" | "note";
 
 /** Runs it, and puts a refusal on the audit log on its way out. */
 async function audited<T>(actor: Actor, storyId: number, what: What, work: () => Promise<T>): Promise<T> {
@@ -187,6 +193,8 @@ const onlyThisSince = (was: Mark, now: Reading, taskId: string) =>
   now.attributes.printerId === was.printerId && was.taskId !== taskId && !was.history.includes(taskId) &&
   now.history.every((id) => id === taskId || was.history.includes(id));
 
+const NOT_FIRST = "This is not the first print since the plate was confirmed clear, so that does not count for it.";
+
 /**
  * The ticket is Printing, because the printer says so. What a start from the
  * site stands on this needs too: the plate confirmed clear, by a confirmation
@@ -203,12 +211,17 @@ export async function markPrinting(actor: Actor, storyId: number, body: unknown)
     if (job.state === "printing" || job.state === "finished") return { job: jobResource(job), moved: null };
     if (job.state !== "attached") throw new Refusal(`That print is ${job.state}.`);
     if ((await modelDigest(storageKey)) !== job.modelSha256) throw new Refusal("The model has changed since this was sliced.");
-    const none = confirmationProblem(await latestConfirmation());
+    const confirmed = await latestConfirmation();
+    const none = confirmationProblem(confirmed);
     if (none) throw new Refusal(none);
 
-    const { reading } = await ask(taskId);
     const ours = { taskId, filename: job.filename, layers: (job.about as JobAbout).layers };
-    const no = notPrintingIt(reading, ours);
+    const { reading, no, since } = await converse(async (session) => {
+      const reading = await read(session);
+      const no = notPrintingIt(reading, ours) ?? (onlyThisSince(markOfConfirmation(confirmed!), reading, taskId) ? null : NOT_FIRST);
+      return { reading, no, since: no ? null : await lookProblem(session, reading, confirmed!, taskId) };
+    });
+    if (since) throw new Refusal(since);
     if (no) {
       // A pause of this very print does not use the confirmation up.
       if (reading.status.print.taskId !== taskId) await cancelIfPrinted(reading);
@@ -232,7 +245,7 @@ export async function markPrinting(actor: Actor, storyId: number, body: unknown)
       if (!confirmation) throw new Refusal(confirmationProblem(await tx.printerConfirmation.findFirst({ orderBy: { createdAt: "desc" } }))!);
       if (!(await isAdmin(tx, confirmation.byId))) throw new Refusal("Whoever confirmed the plate may no longer do so.");
       if (!onlyThisSince(markOfConfirmation(confirmation), reading, taskId)) {
-        throw new Refusal("This is not the first print since the plate was confirmed clear, so that does not count for it.");
+        throw new Refusal(NOT_FIRST);
       }
       const spent = await tx.printerConfirmation.updateMany({
         where: { id: confirmation.id, ...live, expiresAt: { gt: now } }, data: { spentAt: now },
@@ -247,7 +260,7 @@ export async function markPrinting(actor: Actor, storyId: number, body: unknown)
         confirmedBy: confirmation.byName, confirmedAt: confirmation.createdAt.toISOString(),
       }) });
       const seen = await tx.printJob.findUniqueOrThrow({ where: { id: job.id } });
-      return { seen, moved: await move(tx, actor, storyId, story, ["Printing"], moving) };
+      return { seen, moved: await move(tx, actor, storyId, story, "Printing", moving) };
     });
     if (moved) await say(actor, storyId, moved, "Printing");
     return { job: jobResource(seen), moved: moved && { from: moved.from, to: moved.to } };
@@ -259,28 +272,23 @@ const withDetail = (row: Awaited<ReturnType<typeof auditRow>>, detail: Record<st
 
 type Moved = { from: StoryStatus; to: StoryStatus; title: string; uploaderId: string };
 
-/** Along the flow and by its rules, a row in the trail for each step. Null when it is there already. */
+/** One step along the flow and by its rules, with its row in the trail. Null when it is there already. */
 async function move(
-  tx: Prisma.TransactionClient, actor: Actor, storyId: number, story: Ticket, steps: StoryStatus[],
+  tx: Prisma.TransactionClient, actor: Actor, storyId: number, story: Ticket, to: StoryStatus,
   row: Awaited<ReturnType<typeof auditRow>>, detail: Record<string, unknown> = {},
 ): Promise<Moved | null> {
   const from = story.status;
-  const to = steps.at(-1)!;
   if (from === to) return null;
-  let at = from;
-  for (const next of steps) {
-    assertTransition(actor, at, next);
-    await tx.auditEvent.create({ data: withDetail(row, { from: at, to: next, title: story.title, ...detail }) });
-    at = next;
-  }
+  assertTransition(actor, from, to);
+  await tx.auditEvent.create({ data: withDetail(row, { from, to, title: story.title, ...detail }) });
   await tx.story.update({ where: { id: storyId }, data: { status: to } });
   return { from, to, title: story.title, uploaderId: story.uploaderId };
 }
 
-async function say(actor: Actor, storyId: number, { title, uploaderId }: Moved, status: "Printing" | "Done"): Promise<void> {
+async function say(actor: Actor, storyId: number, { title, uploaderId }: Moved, status: "Printing" | "Delivery" | "Done"): Promise<void> {
   await notify({
     recipientId: uploaderId, actorId: actor.id, storyId,
-    message: status === "Done"
+    message: status === "Delivery"
       ? { key: "printFinished", values: { title } }
       : { key: "storyMoved", values: { actor: actor.name.trim().split(/\s+/)[0] ?? actor.name, title, status } },
   });
@@ -348,15 +356,11 @@ function lastLayer(reading: Reading, task: Task | null, ours: Ours): number {
   return Math.min(...said);
 }
 
-/**
- * Done, because the printer finished. The flow's two steps from Printing at
- * once, since nobody presses the one between: the trail has both, and what the
- * printer said.
- */
+/** Delivery, because the printer says that it finished. No further: see the top. */
 export async function finishPrint(actor: Actor, storyId: number, body: unknown) {
   assertAdmin(actor);
   const { taskId } = parsed(TaskSchema, body);
-  return audited(actor, storyId, "done", async () => {
+  return audited(actor, storyId, "finished", async () => {
     const { status } = await storyOr404(storyId);
     const print = await printOf(db, storyId, taskId);
     // Said before, and the answer was lost.
@@ -379,14 +383,49 @@ export async function finishPrint(actor: Actor, storyId: number, body: unknown) 
       if (!(await isAdmin(tx, actor.id))) throw new Refusal("Whoever asked for this may no longer do so.");
       const ended = await endPrint(tx, now, { state: "finished", lastLayer: layer });
       await tx.auditEvent.create({ data: audit });
-      return { ended, moved: await move(tx, actor, storyId, story, ["Delivery", "Done"], moving, { reason: "The printer reported its last layer. Nobody has said how it came out." }) };
+      return { ended, moved: await move(tx, actor, storyId, story, "Delivery", moving, { reason: "The printer reported its last layer. Nobody has said how it came out." }) };
     });
     if (moved) {
       await sweepSliced().catch((error) => console.error("[sliced] not swept", error));
-      await say(actor, storyId, moved, "Done");
+      await say(actor, storyId, moved, "Delivery");
     }
     return { job: jobResource(ended), moved: moved && { from: moved.from, to: moved.to } };
   });
+}
+
+/**
+ * Done, because somebody saw the print and says that it came out right. The
+ * printer is not asked again: it said what it can when the ticket went to
+ * Delivery, and that is not this.
+ */
+export async function printCameOut(actor: Actor, storyId: number, body: unknown) {
+  assertAdmin(actor);
+  const { taskId } = parsed(PrintGoodSchema, body);
+  return audited(actor, storyId, "done", async () => {
+    await storyOr404(storyId);
+    const audit = await auditRow({ action: "print.good", actor, subject: storyRef(storyId), detail: { taskId } });
+    const moving = await auditRow({ action: "story.status_changed", actor, subject: storyRef(storyId) });
+    const { job, moved } = await db.$transaction(async (tx) => {
+      const story = await held(tx, storyId);
+      const { job } = await printOf(tx, storyId, taskId);
+      if (job?.state !== "finished") {
+        throw new Refusal(!job || job.state === "printing" ? "The printer has not said yet that it finished this print. Ask for that first."
+          : `That print is ${job.state}.`);
+      }
+      // Said before, and the answer was lost.
+      if (story.status === "Done") return { job, moved: null };
+      if (story.status !== "Delivery") throw new Refusal(`${storyRef(storyId)} is ${story.status.toLowerCase()}, not waiting to be collected.`);
+      if (!(await isAdmin(tx, actor.id))) throw new Refusal("Whoever asked for this may no longer do so.");
+      await tx.auditEvent.create({ data: audit });
+      return { job, moved: await move(tx, actor, storyId, story, "Done", moving) };
+    });
+    if (moved) await say(actor, storyId, moved, "Done");
+    return { job: jobResource(job), moved: moved && { from: moved.from, to: moved.to } };
+  });
+}
+
+function assertCanFail(storyId: number, status: StoryStatus, print: Awaited<ReturnType<typeof printOf>>): void {
+  if (print.job?.state !== "finished" || (status !== "Delivery" && status !== "Printing")) assertCanEnd(storyId, status, print);
 }
 
 function assertCanEnd(storyId: number, status: StoryStatus, { job }: Awaited<ReturnType<typeof printOf>>): void {
@@ -397,9 +436,10 @@ function assertCanEnd(storyId: number, status: StoryStatus, { job }: Awaited<Ret
 }
 
 /**
- * Somebody says that a print failed, or was cancelled at the printer. A note and
- * no more: the printer is not told anything, and the ticket stays Printing, for
- * the next try or for a person to decide.
+ * Somebody says that a print failed, or was cancelled at the printer. Also when
+ * the printer had called it complete, as long as the ticket is not Done. A note
+ * and no more: the printer is not told anything, and the ticket stays where it
+ * is, for the next try or for a person to decide.
  */
 export async function notePrintEnded(actor: Actor, storyId: number, body: unknown) {
   assertAdmin(actor);
@@ -408,7 +448,7 @@ export async function notePrintEnded(actor: Actor, storyId: number, body: unknow
     const { status } = await storyOr404(storyId);
     const print = await printOf(db, storyId, taskId);
     if (print.job?.state === outcome && print.job.note === reason) return jobResource(print.job);
-    assertCanEnd(storyId, status, print);
+    assertCanFail(storyId, status, print);
 
     // Asked only so that one which is printing right now is not written off. A
     // printer that is off does not stand in the way of saying so.
@@ -429,7 +469,7 @@ export async function notePrintEnded(actor: Actor, storyId: number, body: unknow
       const story = await held(tx, storyId);
       const now = await printOf(tx, storyId, taskId);
       if (now.job?.state === outcome && now.job.note === reason) return jobResource(now.job);
-      assertCanEnd(storyId, story.status, now);
+      assertCanFail(storyId, story.status, now);
       const ended = await endPrint(tx, now, { state: outcome, note: reason });
       await tx.auditEvent.create({ data: audit });
       return jobResource(ended);

@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 type Params = { id: string; uploadId: string };
 
 export const PUT = withOperatorToken<Params>(async (request, actor, { id, uploadId }) =>
-  pieceAnswer(await takePiece(actor, ticketId(id), uploadId, request)));
+  pieceAnswer(await takePiece(actor, ticketId(id), uploadId, request)), { printer: true });
 
 export const POST = withOperatorToken<Params>(async (_request, actor, { id, uploadId }) =>
-  ok({ sliced: await finishSlicedUpload(actor, ticketId(id), uploadId) }));
+  ok({ sliced: await finishSlicedUpload(actor, ticketId(id), uploadId) }), { printer: true });
