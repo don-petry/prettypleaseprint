@@ -935,7 +935,7 @@ function attachPaths(base: string, common: Record<string, unknown>, errors: Reco
 
 const JOB_SCHEMA = {
   type: ["object", "null"],
-  description: "A print at the printer: one that was sent from outside the site, or how one that was started here ended.",
+  description: "The ticket's latest print at the printer: one that was sent from outside the site, or how one that was started here ended. Null once another start is under way or prints.",
   properties: {
     state: {
       type: "string",
@@ -957,6 +957,9 @@ const JOB_SCHEMA = {
     endedAt: { type: ["string", "null"], format: "date-time" },
   },
 };
+
+/** Required of a tool, and open to a session. */
+const START_NAME = { type: "string", pattern: "^[\\w-]{16,64}$", description: "A name for this one start, made by the caller. A UUID does." };
 
 /** How a start is going, and what is known of the print. */
 const PRINT_STATE = {
@@ -1110,7 +1113,8 @@ function printerPaths(helper: boolean) {
         description:
           "Refused, with the reason, unless the ticket is accepted, its sliced file fits the model and is checked, " +
           "somebody has confirmed the plate, and the printer answers, is idle and has no error. All of it is looked " +
-          "at again when the file has been sent, just before the printer is told to start, which happens once.",
+          "at again when the file has been sent, just before the printer is told to start, which happens once. " +
+          "Under a `requestId` that was used before, the answer is that start, however it ended, and nothing is started.",
         parameters: [storyIdParam],
         requestBody: {
           required: true,
@@ -1119,13 +1123,15 @@ function printerPaths(helper: boolean) {
               schema: {
                 type: "object",
                 required: ["sha256"],
-                properties: { sha256: { ...DIGEST, description: "The sliced file to start." } },
+                properties: { sha256: { ...DIGEST, description: "The sliced file to start." }, requestId: START_NAME },
               },
             },
           },
         },
         responses: {
           "202": json("Under way. Ask with GET how it goes.", PRINT_STATE),
+          "200": json("The start under that `requestId` has ended. `start.state` says how.", PRINT_STATE),
+          "400": errorResponse("No file, or a `requestId` that is not one."),
           "404": errorResponse("No such ticket."),
           "409": errorResponse("Why it was not started."),
           ...errors,
@@ -1266,7 +1272,7 @@ function operatorPaths(printer: boolean) {
           required: ["sha256", "requestId"],
           properties: {
             sha256: { ...DIGEST, description: "The sliced file to start." },
-            requestId: { type: "string", pattern: "^[\\w-]{16,64}$", description: "A name for this one start, made by the caller. A UUID does." },
+            requestId: START_NAME,
           },
         }),
         responses: {
@@ -1281,7 +1287,11 @@ function operatorPaths(printer: boolean) {
       post: {
         ...common,
         summary: "Attach a print that was sent from outside the site",
-        description: "A record. The ticket does not move and the printer is not asked. The same one again is the same record.",
+        description:
+          "A record. The ticket does not move and the printer is not asked. The same one again is the same record. One that " +
+          "was attached with a wrong figure or to a wrong ticket, or was replaced, can be attached anew, and is then on this " +
+          "ticket alone. Not once the printer was seen printing it, nor while it is attached to another ticket that is " +
+          "`Printing` or in `Delivery`.",
         parameters: [storyIdParam],
         requestBody: body(jsonSchema(PrintJobSchema)),
         responses: { "201": json("Attached.", { type: "object", properties: { job: JOB_SCHEMA } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },
@@ -1328,11 +1338,14 @@ function operatorPaths(printer: boolean) {
     [`${base}/job/ended`]: {
       post: {
         ...common,
-        summary: "Note that a print failed or was cancelled",
-        description: "A person's word, also for one that the printer called complete. The ticket stays where it is. While that is `Printing`, another print can be attached to it.",
+        summary: "Say that a print failed or was cancelled, and take the ticket back to Accepted",
+        description:
+          "A person's word, also for one that the printer called complete. From `Printing` or `Delivery`, and the only step " +
+          "back there is. The next try needs a look at the plate of its own. Refused while the printer is printing it or has " +
+          "it paused. The requester is told, without the reason.",
         parameters: [storyIdParam],
         requestBody: body(jsonSchema(PrintNoteSchema)),
-        responses: { "200": json("Noted.", { type: "object", properties: { job: JOB_SCHEMA } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },
+        responses: { "200": json("Noted.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },
       },
     },
   };

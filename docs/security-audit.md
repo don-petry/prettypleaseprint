@@ -1059,7 +1059,9 @@ Added after the audit above: the first thing here that moves a machine.
   this app, and could answer in its place. The checks here are against accidents,
   not against somebody on your network.
 - **The confirmation is a person's word.** An exposure test, a tank cleaning or a
-  tool on the plate leaves nothing the app can read.
+  tool on the plate leaves nothing the app can read. And it counts from the press of
+  the button: a print started and stopped at the printer between somebody's look and
+  their press goes unnoticed.
 - **A moment remains** between the last look and the command, in which somebody
   can press a button at the printer. A printer that is busy refuses the command.
 
@@ -1074,12 +1076,14 @@ do what an admin tells it to, a start included. Every row is asserted by
 | The request token becomes this one | They are two variables in two headers for two sets of routes. The app does not start serving when they are equal. |
 | It is guessed, or set to something guessable | As for the request token: 32 characters at least, compared as a digest in constant time. |
 | It is used from a page, or as a session | It is `401` outside `/api/operator` in any header, and a session is `401` inside. Another site's page is refused by its Origin. |
-| Nobody answers for what it does | Every request names an active admin, looked up each time. Every row has them and `via: operator token`. Naming somebody else is refused, and that has a row too. |
+| Nobody answers for what it does | Every request names an active admin, looked up each time. What the tool did or was refused in their name has them and `via: operator token` on its row. Naming somebody else is refused, with a row that has only the token. When a request makes the app cancel a confirmation because the printer has printed, that row has nobody: it is the app's own finding, and names who had confirmed. |
 | It finds a way around a rule | There is none of its own to go around. It calls the functions the browser's buttons call, as that admin, and they decide. |
 | It says the plate is clear out of habit | All three things have to be said, with the time of the look. One from more than five minutes ago does not count, nor one from before the printer last began a print, at its own screen too. Where the printer does not say clearly when that was, it is refused. Confirming and starting are two requests. |
 | A retry starts a second print | A start has a `requestId`, unique in the database. The same one gives the same start, also when that failed. |
 | A ticket says Printing or Delivery and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
 | A failed print that the printer calls complete ends as Done | Done needs `cameOutRight: true` in the name of an admin, as a request of its own, with a row in the trail. |
+| It moves tickets back at will | One step back exists: to Accepted, with a print of that ticket recorded as failed or cancelled, in one transaction, with a row of its own and a message to the requester. Refused while the printer is printing that print or has it paused. The plate has to be confirmed anew for the next. |
+| One print counts for two tickets | A task id is on one record. The record can go to another ticket only while the printer was never seen printing it, and not while it stands on one that is Printing or in Delivery. |
 | It is used for more than it is for | There is no route to decline, delete, comment, change settings or people, or pause and stop the printer. A field that is not expected is refused. |
 | It leaks | It is in no answer, page, log line or audit row. The printer's address is not told to it either. |
 
@@ -1092,7 +1096,8 @@ do what an admin tells it to, a start included. Every row is asserted by
 - **It reads any ticket**, notes included, and the admins' names and addresses.
 - **Delivery by a tool means that the printer finished.** Printers report a failed
   print as complete. The trail, the ticket and the message to the requester say so.
-  No ticket goes back, also not one whose print failed.
+- **That a print failed is a person's word**, through the tool. Said of a good one,
+  it sends the ticket back for another print, and `job/done` is then refused for it.
 - **When a print began is the printer's word, by its own clock.** One that was set
   right between a print and a look can hide that print. So can one that dates its
   prints and its messages differently. No printer has been tried for this yet.

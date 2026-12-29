@@ -537,7 +537,8 @@ another one.
 
 **A look that is told afterwards is held against the printer's own list.** The
 button's look counts from the moment it is pressed, and the printer is read right
-then. A tool's is from minutes before, and a print started and stopped at the
+then. So a print started and stopped between somebody's look and their press goes
+unnoticed there. A tool's is from minutes before, and a print started and stopped at the
 printer's screen in between would be part of what is read. So the app asks when
 each print began that an earlier confirmation did not already have. The printer
 dates them by its own clock, so the look is moved into that clock by the time on
@@ -550,7 +551,17 @@ keeps one row for each print by the printer's task id, for one that was sent fro
 elsewhere and for how any of them ended. It moves a ticket to Printing or to
 Delivery only after asking the printer about that task and that file. It reports a
 failed print as complete too, so Done takes a person's word that this one is not.
-A failure is written down and moves nothing: the flow goes forwards only.
+
+**A failed print is the one thing that takes a ticket back.** `assertTransition`
+knows only steps forwards, and still does. `assertPrintReturn` is beside it, for
+`notePrintEnded` alone: from Printing or Delivery to Accepted, in the transaction
+that writes how the print ended, with a `story.returned` row. A paused print has not
+ended. The next start goes by the same rules as the first, and the confirmation this
+one used stays spent.
+
+**A task is on one ticket.** The task id is unique in the table. A record that the
+printer was never seen printing can be attached again, and moves: both tickets' rows
+are held meanwhile, so that it cannot count for the one as it goes to the other.
 
 `npm run verify:printer` and `npm run verify:operator` drive it against
 `scripts/stubs/printer-stub.mjs`, which counts the commands it is given.

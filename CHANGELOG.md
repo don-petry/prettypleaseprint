@@ -134,7 +134,8 @@ Notable changes. Every entry names a released version; deployments pin
   a print that was sent to the printer from elsewhere. A ticket moves to Printing
   or Delivery only when the printer says so of that file. **Done takes an admin's
   word that the print came out right**, because a printer reports a failed one as
-  complete too. The request token can do no more
+  complete too. A print recorded as failed or cancelled takes its ticket back to
+  Accepted, the only step back there is. The request token can do no more
   than before. Off unless set. One additive migration. See
   [A token for a printing tool](docs/deployment.md#a-token-for-a-printing-tool).
 - **A better file for a model that is already in the library.** An admin can

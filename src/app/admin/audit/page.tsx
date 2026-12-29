@@ -49,7 +49,7 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
     key: "uploads",
     label: "Models",
     actions: [
-      "story.created", "upload.rejected", "story.status_changed",
+      "story.created", "upload.rejected", "story.status_changed", "story.returned",
       "story.declined", "story.flagged", "story.priority_changed", "file.downloaded",
     ],
   },
@@ -62,6 +62,7 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
       "print.requested", "print.refused", "print.commanded", "print.started",
       "print.unknown", "print.called_off", "print.closed",
       "print.attached", "print.seen", "print.finished", "print.good", "print.failed", "print.cancelled",
+      "story.returned",
       "operator.refused",
     ],
   },

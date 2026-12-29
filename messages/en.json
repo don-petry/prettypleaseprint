@@ -172,6 +172,7 @@
     "storyCommented": "{actor} commented on “{title}”.",
     "printNotStarted": "The print of “{title}” needs a look: it was not seen to start. The ticket says why.",
     "printFinished": "The printer reports that it finished “{title}”. Somebody still has to look at how it came out.",
+    "printReturned": "The print of “{title}” did not work out. Your request is accepted again, and waits for another try.",
     "featureFiled": "{actor} filed a request — “{title}”.",
     "featureWithdrawn": "{actor} withdrew {ref} — “{title}”.",
     "featurePriority": "{actor} set “{title}” to {priority, select, low {low} medium {medium} high {high} other {{priority}}} priority.",

@@ -102,7 +102,9 @@ every ticket as `ref`.
 `Requested → Accepted → Printing → Delivery → Done`, forwards, one step at a
 time, and `advance` derives the next state rather than taking one. That is the
 point: an endpoint accepting a target status is an invitation to skip a step,
-and the board's whole claim is that it shows where work actually is. `Declined`
+and the board's whole claim is that it shows where work actually is. One thing
+takes a ticket back: a print recorded as failed or cancelled, with
+[the operator token](#the-operator-token), returns it to `Accepted`. `Declined`
 is reachable only from `Requested` — once the printer owner has said yes,
 saying no is a conversation rather than a state change.
 
@@ -301,7 +303,7 @@ inside.
 | `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it. `{ job, moved }`. |
 | `POST` | `…/{id}/job/finished` | `{ "taskId": "…" }`. `Printing` to `Delivery`, if the printer completed it. For a print started here too. `{ job, moved }`. |
 | `POST` | `…/{id}/job/done` | An admin saw the print and it came out right: `{ "taskId": "…", "cameOutRight": true }`. `Delivery` to `Done`. `{ job, moved }`. |
-| `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. Also after `job/finished`. A note; the ticket stays where it is. |
+| `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. Also after `job/finished`. `Printing` or `Delivery` back to `Accepted`. `{ job, moved }`. |
 
 ```bash
 api=https://print.example/api/operator
@@ -348,13 +350,31 @@ say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
   as well, so its word goes no further than `Delivery`. Send `cameOutRight` only
   when the admin named has seen this print. If it failed, that is `job/ended`, and
   after it `job/done` is refused.
-- **Nothing goes back.** The flow has no step from `Printing` or `Delivery` to
-  `Accepted`, so the site does not start a ticket again whose print failed. While
-  it is `Printing`, another print from outside can be attached to it.
+- **`job/ended` takes the ticket back to `Accepted`**, from `Printing` or
+  `Delivery`, and nothing else does. It is refused while the printer is printing
+  that print or has it paused, whichever outcome is sent: a paused one may go on, so
+  stop it at the printer first. A printer that is off, or has another print, is no
+  obstacle. The next try needs a look at the plate of its own. After `job/finished`
+  the site's sliced file may be gone, and then it has to be attached and checked
+  again. The requester is told that there will be another try, and not the reason.
+- **A record that was a mistake can be sent again.** Attach the same `taskId` with
+  the right figures, or to the right ticket, and it is on that one alone. That goes
+  for one that another print replaced as well. It does not once the printer was seen
+  printing it, nor while it is attached to another ticket that is `Printing` or in
+  `Delivery`: somebody may have moved that one by hand for this very print.
 - **Each request that asks the printer opens a connection to it**, and it has few.
   Every ten seconds or more is often enough.
 - **A field that is not in the table is `400`**, and so is one left out. Every
   refusal by a rule is on the audit log.
+
+A session can send a `requestId` as well, to `POST /api/stories/{id}/print`, with the
+same effect: a name used before gives the start it was used for, `202` while that is
+under way and `200` once it has ended. There it can be left out.
+
+There is one thing that the look on the ticket's page does not catch. It has no
+`confirmedAt`: it counts from the press of the button, and the printer is read right
+then. **A print that was started and stopped again between somebody's look and their
+press goes unnoticed.**
 
 ## Errors
 

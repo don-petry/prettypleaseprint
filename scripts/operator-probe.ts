@@ -20,6 +20,7 @@ async function main() {
     refused = String((error as Error).message);
   }
   const answers: Record<string, number> = {};
+  const said: Record<string, string> = {};
   let documented: string[] = [];
   if (refused === null) {
     // Off the disk, so a route added tomorrow is asked as well.
@@ -33,13 +34,15 @@ async function main() {
         const request = new Request(`http://localhost:3000/api/operator/${file}`, {
           method, headers: { "x-operator-token": process.env.PROBE_SENDS ?? "", "x-on-behalf-of": "nobody" },
         });
-        answers[`${method} ${file}`] = (await handler(request, { params: Promise.resolve({ id: "1", uploadId: "x" }) })).status;
+        const answer = await handler(request, { params: Promise.resolve({ id: "1", uploadId: "x" }) }) as Response;
+        answers[`${method} ${file}`] = answer.status;
+        said[`${method} ${file}`] = await answer.text();
       }
     }
     const { buildOpenApiDocument } = await import("../src/lib/openapi");
     documented = Object.keys((await buildOpenApiDocument()).paths).filter((p) => p.includes("/operator/"));
   }
-  console.log(`PROBE ${JSON.stringify({ refused, answers, documented })}`);
+  console.log(`PROBE ${JSON.stringify({ refused, answers, said, documented })}`);
 }
 
 main()

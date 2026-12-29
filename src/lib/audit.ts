@@ -43,6 +43,8 @@ export type AuditAction =
   | "story.created"
   | "upload.rejected"
   | "story.status_changed"
+  // the one step back: its print failed or was cancelled
+  | "story.returned"
   | "story.declined"
   | "story.withdrawn"
   | "story.requeued"

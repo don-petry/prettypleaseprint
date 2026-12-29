@@ -939,10 +939,14 @@ export async function printState(actor: Actor, storyId: number) {
     latestConfirmation(),
   ]);
   const why = confirmationProblem(confirmation);
+  // How an earlier print ended is no news once another one began from here, or
+  // may have. One from outside has a record of its own, which is the newer.
+  const overtaken = job?.endedAt && start && start.createdAt > job.endedAt &&
+    (start.state === "printing" || (START_UNDER_WAY as readonly string[]).includes(start.state));
   return {
     start: start && startResource(start),
-    /** What is known of the print itself. */
-    job: job && jobResource(job),
+    /** What is known of the ticket's latest print. */
+    job: job && !overtaken ? jobResource(job) : null,
     /** Another ticket's start, which has to end first. */
     waitingFor: elsewhere ? { id: elsewhere.storyId, ref: storyRef(elsewhere.storyId) } : null,
     confirmation: confirmation && !why

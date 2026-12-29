@@ -9,12 +9,12 @@ import {
   Refusal, cancelIfPrinted, confirmationProblem, converse, isAdmin, isTaken, jobResource, latestConfirmation, live, lookProblem,
   markOfConfirmation, read, refused, type JobAbout, type Mark, type Reading,
 } from "@/lib/printing";
-import { START_UNDER_WAY, assertTransition, signature, storyRef, type Actor } from "@/lib/scope";
+import { START_UNDER_WAY, assertPrintReturn, assertTransition, signature, storyRef, type Actor } from "@/lib/scope";
 import { baseName, type Task } from "@/lib/sdcp";
 import type { SlicedAbout } from "@/lib/goo";
 import { assertPrinterConfigured, modelDigest, printerFileName, storyOr404 } from "@/lib/sliced";
 import { sweepSliced } from "@/lib/sliced-retention";
-import { ReasonSchema, StoryProblem } from "@/lib/stories";
+import { StoryProblem } from "@/lib/stories";
 
 /**
  * The print itself, for a tool that watches the printer: one that was sent from
@@ -33,8 +33,8 @@ import { ReasonSchema, StoryProblem } from "@/lib/stories";
  * a thousand times reports a completed print. So the printer's word goes no
  * further than Delivery, and **Done** takes a person's: that they saw the print
  * and it came out right. That one failed is a person's word too, also after the
- * printer called it complete. It is written down, and the ticket stays where it
- * is, because the flow only goes forwards.
+ * printer called it complete. It takes the ticket back to **Accepted**, for
+ * another try, and is the only thing that takes one back.
  */
 
 const problem = (status: number, message: string) => new StoryProblem(status, message);
@@ -65,7 +65,8 @@ export const PrintGoodSchema = z.strictObject({
 export const PrintNoteSchema = z.strictObject({
   taskId: TaskId,
   outcome: z.enum(["failed", "cancelled"], "say failed or cancelled."),
-  reason: ReasonSchema,
+  reason: z.string("say in a few words why it failed or was cancelled.").trim()
+    .min(3, "say in a few words why it failed or was cancelled.").max(200, "keep it to 200 characters."),
 });
 
 function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -129,6 +130,28 @@ async function assertNonePrinting(tx: Prisma.TransactionClient, storyId: number,
 }
 
 /**
+ * Lets go of a record that nothing came of, so that its task can be attached
+ * again: one that another print replaced, or that was given a wrong figure or
+ * put on the wrong ticket. Returns the other ticket it was on, if it was.
+ *
+ * Never one that the printer was seen printing: that print happened, and stays
+ * where it was counted. Nor one still attached to a ticket that somebody moved
+ * on by hand, because it may have been for this very print.
+ */
+async function letGo(tx: Prisma.TransactionClient, job: PrintJob, storyId: number): Promise<number | null> {
+  const elsewhere = job.storyId === storyId ? null : job.storyId;
+  if (job.state !== "attached" && job.state !== "replaced") throw new Refusal("That task is already attached, as another print.");
+  if (elsewhere !== null && job.state === "attached") {
+    const { status } = await tx.story.findUniqueOrThrow({ where: { id: elsewhere }, select: { status: true } });
+    if (status === "Printing" || status === "Delivery") {
+      throw new Refusal(`That task is attached to ${storyRef(elsewhere)}, which is ${status.toLowerCase()}, perhaps with this print.`);
+    }
+  }
+  await tx.printJob.delete({ where: { id: job.id } });
+  return elsewhere;
+}
+
+/**
  * A print that was sent to the printer from outside the site. Only a record:
  * the ticket does not move, and the printer is not asked.
  */
@@ -141,21 +164,27 @@ export async function attachPrintJob(actor: Actor, storyId: number, body: unknow
       throw new Refusal("That was sliced from another model than the one on this ticket. Slice the ticket’s own file.");
     }
     const audit = await auditRow({ action: "print.attached", actor, subject: storyRef(storyId), detail: { filename, taskId, modelSha256, sha256, ...about } });
+    const on = await db.printJob.findUnique({ where: { taskId }, select: { storyId: true } });
     const job = await db.$transaction(async (tx) => {
+      // The ticket it may be taken from as well, so that neither moves meanwhile.
+      // In one order, so that two of these never wait for each other.
+      const tickets = [storyId, on?.storyId ?? storyId];
+      await tx.$queryRaw`SELECT "id" FROM "story" WHERE "id" = ANY(${tickets}) ORDER BY "id" FOR UPDATE`;
       const story = await held(tx, storyId);
       const same = await tx.printJob.findUnique({ where: { taskId } });
+      if (same && !tickets.includes(same.storyId)) throw new Refusal("Somebody else did that at the same moment. Look again.");
       if (same) {
         const { layers, exposureS } = same.about as JobAbout;
         if (same.storyId === storyId && same.state !== "replaced" && same.filename === filename && same.sha256 === sha256 &&
           same.modelSha256 === modelSha256 && layers === about.layers && exposureS === about.exposureS) return same;
-        throw new Refusal("That task is already attached, as another print.");
       }
       if (await tx.printStart.count({ where: { taskId } })) throw new Refusal("That print was started from here, and is on its ticket already.");
       if (story.storageKey !== storageKey) throw new Refusal("The ticket was changed meanwhile. Look again.");
       assertTakesPrint(storyId, story);
       await assertNonePrinting(tx, storyId, story.status);
+      const from = same ? await letGo(tx, same, storyId) : null;
       await tx.printJob.updateMany({ where: { storyId, state: "attached" }, data: { state: "replaced", endedAt: new Date() } });
-      await tx.auditEvent.create({ data: audit });
+      await tx.auditEvent.create({ data: from === null ? audit : withDetail(audit, { takenFrom: storyRef(from) }) });
       return tx.printJob.create({ data: {
         storyId, taskId, filename, modelSha256, sha256, about, byId: actor.id, byName: signature(actor),
       } });
@@ -236,7 +265,8 @@ export async function markPrinting(actor: Actor, storyId: number, body: unknown)
       if (story.storageKey !== storageKey) throw new Refusal("The ticket was changed meanwhile. Look again.");
       const now = new Date();
       // Two at once take turns at the ticket's row, and the second is done.
-      const current = await tx.printJob.findUniqueOrThrow({ where: { id: job.id } });
+      const current = await tx.printJob.findUnique({ where: { id: job.id } });
+      if (!current) throw new Refusal("That print was attached anew meanwhile. Look again.");
       if (current.state === "printing") return { seen: current, moved: null };
       assertTakesPrint(storyId, story);
       await assertNonePrinting(tx, storyId, story.status);
@@ -285,11 +315,11 @@ async function move(
   return { from, to, title: story.title, uploaderId: story.uploaderId };
 }
 
-async function say(actor: Actor, storyId: number, { title, uploaderId }: Moved, status: "Printing" | "Delivery" | "Done"): Promise<void> {
+async function say(actor: Actor, storyId: number, { title, uploaderId }: Moved, status: "Accepted" | "Printing" | "Delivery" | "Done"): Promise<void> {
   await notify({
     recipientId: uploaderId, actorId: actor.id, storyId,
-    message: status === "Delivery"
-      ? { key: "printFinished", values: { title } }
+    message: status === "Delivery" ? { key: "printFinished", values: { title } }
+      : status === "Accepted" ? { key: "printReturned", values: { title } }
       : { key: "storyMoved", values: { actor: actor.name.trim().split(/\s+/)[0] ?? actor.name, title, status } },
   });
 }
@@ -424,22 +454,50 @@ export async function printCameOut(actor: Actor, storyId: number, body: unknown)
   });
 }
 
-function assertCanFail(storyId: number, status: StoryStatus, print: Awaited<ReturnType<typeof printOf>>): void {
-  if (print.job?.state !== "finished" || (status !== "Delivery" && status !== "Printing")) assertCanEnd(storyId, status, print);
+type Print = Awaited<ReturnType<typeof printOf>>;
+
+/** In Delivery as well: the printer took it there, or somebody by hand, before anybody saw that it had failed. */
+function assertCanFail(storyId: number, status: StoryStatus, print: Print): void {
+  if (status !== "Delivery") assertPrinting(storyId, status);
+  if (print.job?.state !== "finished") assertOpen(print);
 }
 
-function assertCanEnd(storyId: number, status: StoryStatus, { job }: Awaited<ReturnType<typeof printOf>>): void {
+function assertCanEnd(storyId: number, status: StoryStatus, print: Print): void {
+  assertPrinting(storyId, status);
+  assertOpen(print);
+}
+
+function assertPrinting(storyId: number, status: StoryStatus): void {
   if (status !== "Printing") throw new Refusal(`${storyRef(storyId)} is ${status.toLowerCase()}, not printing.`);
+}
+
+/** The printer reported it printing, and nobody has said how it ended. */
+function assertOpen({ job }: Print): void {
   if (job && job.state !== "printing") {
     throw new Refusal(job.state === "attached" ? "The printer has not been seen printing it yet." : `That print is ${job.state}.`);
   }
 }
 
 /**
+ * Why this print is not over yet, going by the printer, or null. A paused one is
+ * not: prints are paused to photograph the plate, and go on afterwards. One that
+ * is stopping, or that the printer has halted with an error, will not.
+ */
+function stillOn({ status: { machine, print } }: Reading, taskId: string): string | null {
+  if (print.taskId !== taskId) return null;
+  if (print.status === 5 || print.status === 6) return "The printer has it paused, and it may go on. Stop it at the printer first.";
+  if (machine.includes(1) && print.error === 0 && ![7, 8, 9].includes(print.status)) {
+    return "The printer is printing it right now. Stop it at the printer first.";
+  }
+  return null;
+}
+
+/**
  * Somebody says that a print failed, or was cancelled at the printer. Also when
- * the printer had called it complete, as long as the ticket is not Done. A note
- * and no more: the printer is not told anything, and the ticket stays where it
- * is, for the next try or for a person to decide.
+ * the printer had called it complete, as long as the ticket is not Done. The
+ * printer is not told anything. The ticket goes back to Accepted, where the next
+ * try begins, with a look at the plate of its own: the one this print was
+ * started on is spent.
  */
 export async function notePrintEnded(actor: Actor, storyId: number, body: unknown) {
   assertAdmin(actor);
@@ -447,32 +505,44 @@ export async function notePrintEnded(actor: Actor, storyId: number, body: unknow
   return audited(actor, storyId, "note", async () => {
     const { status } = await storyOr404(storyId);
     const print = await printOf(db, storyId, taskId);
-    if (print.job?.state === outcome && print.job.note === reason) return jobResource(print.job);
+    // Said before, and the answer was lost.
+    const same = ({ job }: typeof print) => (job?.state === outcome && job.note === reason ? { job: jobResource(job), moved: null } : null);
+    const before = same(print);
+    if (before) return before;
     assertCanFail(storyId, status, print);
 
-    // Asked only so that one which is printing right now is not written off. A
-    // printer that is off does not stand in the way of saying so.
-    const printing = await ask(taskId).then(
+    // Asked only so that one which is not over is not written off. A printer
+    // that is off does not stand in the way of saying so.
+    const on = await ask(taskId).then(
       async ({ reading }) => {
         await cancelIfPrinted(reading);
-        return notPrintingIt(reading, { taskId, filename: print.filename, layers: print.layers }) === null;
+        return stillOn(reading, taskId);
       },
       (error) => {
-        if (error instanceof Refusal) return false;
+        if (error instanceof Refusal) return null;
         throw error;
       },
     );
-    if (printing) throw new Refusal("The printer is printing it right now. Stop it at the printer first.");
+    if (on) throw new Refusal(on);
 
     const audit = await auditRow({ action: `print.${outcome}`, actor, subject: storyRef(storyId), detail: { reason, filename: print.filename, taskId } });
-    return db.$transaction(async (tx) => {
+    const returning = await auditRow({ action: "story.returned", actor, subject: storyRef(storyId), detail: { outcome, reason, taskId } });
+    const { answer, moved } = await db.$transaction(async (tx) => {
       const story = await held(tx, storyId);
       const now = await printOf(tx, storyId, taskId);
-      if (now.job?.state === outcome && now.job.note === reason) return jobResource(now.job);
+      const already = same(now);
+      if (already) return { answer: already, moved: null };
       assertCanFail(storyId, story.status, now);
+      if (!(await isAdmin(tx, actor.id))) throw new Refusal("Whoever asked for this may no longer do so.");
+      assertPrintReturn(actor, story.status);
       const ended = await endPrint(tx, now, { state: outcome, note: reason });
       await tx.auditEvent.create({ data: audit });
-      return jobResource(ended);
+      const moved: Moved = { from: story.status, to: "Accepted", title: story.title, uploaderId: story.uploaderId };
+      await tx.auditEvent.create({ data: withDetail(returning, { from: moved.from, to: moved.to, title: moved.title }) });
+      await tx.story.update({ where: { id: storyId }, data: { status: moved.to } });
+      return { answer: { job: jobResource(ended), moved: { from: moved.from, to: moved.to } }, moved };
     });
+    if (moved) await say(actor, storyId, moved, "Accepted");
+    return answer;
   });
 }

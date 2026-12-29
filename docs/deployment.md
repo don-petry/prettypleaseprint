@@ -1113,6 +1113,9 @@ you switch it on:
   does not promise it, and an exposure test, a tank cleaning or a tool left on
   the plate shows in none of them. So confirm last, and again after touching the
   printer.
+- **The look counts from the press of the button.** What the printer has done by
+  then is taken as seen. If somebody starts a print and stops it between your look
+  and your press, the app does not notice. So press while you stand there.
 - **If the answer is lost, look at the printer.** The ticket then says that it is
   not known whether it started. Nothing is sent again. The app goes on asking the
   printer while the ticket is open, and an admin can close it after looking. No
@@ -1190,9 +1193,11 @@ and decides:
 > out right.
 
 A print that failed is noted with a reason, on somebody's word, also when the
-printer called it complete. The ticket stays where it is, because tickets only
-move forwards. A tool can follow another print on one that is Printing. The site
-itself starts only accepted tickets.
+printer called it complete. That takes the ticket back to **Accepted**, from
+Printing or Delivery, and the requester is told that there will be another try. It is
+the only way back there is. The next start needs a new "plate clear", and a new
+sliced file if the old one has been removed since. A print that is only paused has
+not failed yet, and the app says so: stop it at the printer first.
 
 To revoke the token, change or remove it and restart. The migration only adds a
 table and two columns, so the previous image runs on top of it.

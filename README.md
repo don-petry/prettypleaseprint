@@ -60,7 +60,8 @@ that: there is no multi-tenancy, no billing, and no queue theory.
   others open on their site. Off by default — see
   [Searching other sites](docs/deployment.md#searching-other-sites).
 - **Follow it on a board** — Requested → Accepted → Printing → Delivery, one
-  step at a time, forwards only. Or Declined, with a reason. Marking it **Done**
+  step at a time, forwards only, unless a print is recorded as failed: then it is
+  Accepted again. Or Declined, with a reason. Marking it **Done**
   takes it off the board while keeping it in *My orders*, so the rail carries
   only what is still moving.
 - **Withdraw your own request** any time before it reaches the bed — while it

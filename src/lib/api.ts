@@ -177,7 +177,14 @@ export function withRequestToken<P = Record<string, string>>(
  * With `printer`, it is a 404 on an instance without one, before anything that
  * was sent is looked at.
  */
-export function withOperatorToken<P = Record<string, string>>(handler: Handler<P>, { printer = false } = {}) {
+export function withOperatorToken<P = Record<string, string>>(handler: Handler<P>, options: { printer?: boolean } = {}) {
+  return withOperatorTokenAlone<P>(async (request, params) => handler(request, await operatorActor(request), params), options);
+}
+
+/** The same with nobody named, for the list of who can be. */
+export function withOperatorTokenAlone<P = Record<string, string>>(
+  handler: (request: Request, params: P) => Promise<Response> | Response, { printer = false } = {},
+) {
   return async (request: Request, context: Context<P>): Promise<Response> => {
     const token = operatorToken();
     if (token === null || (printer && !printerConfigured())) return fail(404, "Not found.");
@@ -185,7 +192,7 @@ export function withOperatorToken<P = Record<string, string>>(handler: Handler<P
     if (!isToken(token, request.headers.get(OPERATOR_TOKEN_HEADER))) {
       return fail(401, "This needs the operator token.");
     }
-    return answer(request, context, async (params) => handler(request, await operatorActor(request), params));
+    return answer(request, context, (params) => handler(request, params));
   };
 }
 

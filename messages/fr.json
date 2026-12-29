@@ -172,6 +172,7 @@
     "storyCommented": "{actor} a commenté « {title} ».",
     "printNotStarted": "L’impression de « {title} » est à vérifier : son démarrage n’a pas été constaté. Le ticket dit pourquoi.",
     "printFinished": "L’imprimante signale qu’elle a terminé « {title} ». Quelqu’un doit encore regarder si la pièce est réussie.",
+    "printReturned": "L’impression de « {title} » n’a pas abouti. Votre demande est de nouveau acceptée et attend un autre essai.",
     "featureFiled": "{actor} a glissé une idée dans la boîte — « {title} ».",
     "featureWithdrawn": "{actor} a retiré {ref} — « {title} ».",
     "featurePriority": "{actor} a mis « {title} » en {priority, select, low {priorité basse} medium {priorité normale} high {priorité haute} other {priorité {priority}}}.",
