@@ -391,10 +391,146 @@ model Story {
 
   comments      Comment[]
   notifications Notification[]
+  slicedFiles   SlicedFile[]
+  printStarts   PrintStart[]
 
   @@index([uploaderId])
   @@index([status])
   @@map("story")
+}
+
+/// A sliced file sent for a ticket, for a printer on the local network. See
+/// src/lib/sliced.ts. None of this is shown to anybody but the admins.
+///
+/// A row starts when an upload is opened and is unfinished until `completedAt`.
+/// The one a ticket has now is finished and not removed, and a partial unique
+/// index (in the migration; Prisma cannot say it) keeps that to one.
+model SlicedFile {
+  id      String @id @default(cuid())
+  storyId Int
+  story   Story  @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  /// The digest of the ticket's model it was sliced from. When the model's file
+  /// has another one, this is out of date and cannot be started.
+  modelSha256 String
+
+  /// What the sender called it, for reading. The printer is given a name made
+  /// here instead (`printerFileName`), so nothing anybody typed reaches it.
+  filename       String
+  fileSize       Int
+  storageKey     String   @unique
+  /// How many bytes have arrived.
+  received       Int      @default(0)
+  /// What the sender said the whole file's digest would be, if it did.
+  declaredSha256 String?
+  /// Name or, for the request token, "request token". A copy, like the trail's.
+  sentBy         String
+  createdAt      DateTime @default(now())
+
+  // --- worked out when it is finished ---
+  completedAt DateTime?
+  sha256      String?
+  md5         String?
+  /// What its header says: untrusted, and read by src/lib/goo.ts.
+  about       Json?
+
+  checkedAt DateTime?
+  checkedBy String?
+
+  /// When the printer took the whole file, and which printer that was.
+  onPrinterAt DateTime?
+  onPrinterId String?
+
+  /// The bytes are gone: replaced, or no longer needed. The row stays.
+  removedAt DateTime?
+
+  starts PrintStart[]
+
+  @@index([storyId])
+  @@map("slicedFile")
+}
+
+/// "Plate clear, printer ready", said by somebody at the printer. One start
+/// spends it. At most one is live at a time (partial unique index).
+model PrinterConfirmation {
+  id        String   @id @default(cuid())
+  byId      String
+  byName    String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  // --- how the printer was then, to tell whether it has printed since ---
+  printerId String
+  /// The printer's own list of prints, as ids.
+  history   Json
+  taskId    String
+  /// Lifts its release film has taken. Null if this printer does not count.
+  film      Int?
+
+  cancelledAt  DateTime?
+  cancelReason String?
+  spentAt      DateTime?
+
+  start PrintStart?
+
+  @@index([createdAt])
+  @@map("printerConfirmation")
+}
+
+enum PrintStartState {
+  /// Checking, and sending the file. Nothing has been started.
+  sending
+  /// The one command to start is about to go out, or has.
+  commanding
+  /// It went out and what became of it is not known. Never sent again.
+  unknown
+  /// The printer reported this file printing.
+  printing
+  /// Did not start, and `reason` says why.
+  failed
+  /// Called off while the file was being sent.
+  cancelled
+  /// Was `unknown`, until somebody went and looked.
+  closed
+}
+
+/// One press of "Start print". The first three states are under way, and a
+/// partial unique index allows one such row in the whole table, so two presses
+/// cannot both get further than this. `confirmationId` is unique, so one
+/// confirmation cannot be spent twice either.
+model PrintStart {
+  id           String     @id @default(cuid())
+  storyId      Int
+  story        Story      @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  slicedFileId String
+  slicedFile   SlicedFile @relation(fields: [slicedFileId], references: [id], onDelete: Cascade)
+
+  confirmationId String?              @unique
+  confirmation   PrinterConfirmation? @relation(fields: [confirmationId], references: [id], onDelete: Restrict)
+
+  byId   String
+  byName String
+
+  state  PrintStartState @default(sending)
+  reason String?
+
+  sentBytes   Int       @default(0)
+  /// Moved on by the process doing the work. Old means that process is gone.
+  heartbeatAt DateTime  @default(now())
+  commandedAt DateTime?
+  /// The printer's history, task and film count just before the command.
+  before      Json?
+  /// The printer's id for the print.
+  taskId      String?
+  /// When the printer was last asked what became of an `unknown` one, and since
+  /// when it has looked as if nothing came of it.
+  lookedAt    DateTime?
+  quietSince  DateTime?
+  createdAt   DateTime  @default(now())
+  endedAt     DateTime?
+
+  @@index([storyId])
+  @@map("printStart")
 }
 
 /// A model an admin has checked and put in the library, for anyone signed in to

@@ -150,3 +150,21 @@ export function oneDecimal(x: number, locale?: string): string {
     useGrouping: false,
   }).format(x);
 }
+
+/**
+ * A sliced file (src/lib/sliced.ts) for a resin printer. Its size comes from
+ * the layers and the screen, not from the model, so it has a cap of its own.
+ * It is never held in memory. What bounds it is patience: a printer takes such
+ * a file at a small fraction of a megabyte a second.
+ */
+export const MAX_SLICED_BYTES = 512 * 1024 * 1024;
+
+/**
+ * The most one request may carry of one. Small enough to hold, twice over, in a
+ * small container, and far below what a tunnel or proxy in front of the app
+ * lets through (commonly 100 MB).
+ */
+export const SLICED_PIECE_BYTES = 8 * 1024 * 1024;
+
+/** What all of them together may take on the disk. */
+export const MAX_SLICED_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;

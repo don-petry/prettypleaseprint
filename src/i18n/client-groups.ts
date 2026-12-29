@@ -32,7 +32,8 @@
  * The library sends the viewer's words and its cards' own. `libraryAdd` is the
  * exception to "words only the owner sees are never in a group": it goes to
  * /library/new and nowhere else, and a member asking for that page gets a 404.
- * `libraryReplace` is another, sent by an entry's page to an admin alone.
+ * `libraryReplace` is another, sent by an entry's page to an admin alone, and
+ * `printing` a third, sent by a ticket's.
  *
  * A client component that asks for a group not listed here would render the
  * key's name. `npm run check:messages` reads every `useTranslations("…")` in a
@@ -49,4 +50,5 @@ export const CLIENT_GROUPS = {
   library: ["viewer", "library.preview"],
   libraryAdd: ["library.add", "library.fields"],
   libraryReplace: ["library.replace"],
+  printing: ["printing.attach"],
 } as const;

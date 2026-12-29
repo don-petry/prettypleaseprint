@@ -22,6 +22,7 @@ import { FRESH_AUTH_SECONDS } from "@/lib/auth-rules";
 import { isBuildPhase } from "@/lib/runtime";
 import { enabledSources } from "@/lib/import-source";
 import { searchSources } from "@/lib/search-source";
+import { printerAddress } from "@/lib/printer-address";
 import { requestToken } from "@/lib/request-token";
 import { DEFAULT_PRODUCT_NAME, effectiveSettings } from "@/lib/settings";
 import {
@@ -80,6 +81,9 @@ if (!isBuildPhase) enabledSources();
 if (!isBuildPhase) searchSources();
 // The same for a REQUEST_TOKEN too short to be a secret.
 if (!isBuildPhase) requestToken();
+// And for a PRINTER_ADDRESS that is more than a host, or not on a network of
+// one's own.
+if (!isBuildPhase) printerAddress();
 
 /**
  * How people sign in here — see `src/lib/auth-methods.ts`.

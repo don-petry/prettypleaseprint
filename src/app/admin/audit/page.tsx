@@ -32,7 +32,7 @@ export const dynamic = "force-dynamic";
  * new is recorded for them.
  */
 
-type Lens = "all" | "access" | "uploads" | "settings";
+type Lens = "all" | "access" | "uploads" | "printer" | "settings";
 
 const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
   { key: "all", label: "Everything" },
@@ -51,6 +51,16 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
     actions: [
       "story.created", "upload.rejected", "story.status_changed",
       "story.declined", "story.flagged", "story.priority_changed", "file.downloaded",
+    ],
+  },
+  {
+    key: "printer",
+    label: "Printer",
+    actions: [
+      "sliced.attached", "sliced.refused", "sliced.checked",
+      "printer.confirmed", "printer.confirmation_cancelled",
+      "print.requested", "print.refused", "print.commanded", "print.started",
+      "print.unknown", "print.called_off", "print.closed",
     ],
   },
   // What the owner changed about the instance itself (#104).

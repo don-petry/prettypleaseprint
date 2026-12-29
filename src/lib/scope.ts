@@ -6,7 +6,7 @@
  * imported by tests and probes and exercised directly, rather than being
  * re-implemented (and drifting) wherever they need checking.
  */
-import type { FeatureStatus, Prisma, StoryStatus } from "@prisma/client";
+import type { FeatureStatus, Prisma, PrintStartState, StoryStatus } from "@prisma/client";
 
 export type Actor = {
   id: string;
@@ -91,6 +91,13 @@ export function nextStatus(current: StoryStatus): StoryStatus | null {
   if (i < 0 || i === FLOW.length - 1) return null;
   return FLOW[i + 1]!;
 }
+
+/**
+ * The states of a `PrintStart` in which it is not settled whether the printer
+ * is about to print a ticket (src/lib/printing.ts). The same three as in the
+ * unique index that allows one at a time.
+ */
+export const START_UNDER_WAY = ["sending", "commanding", "unknown"] as const satisfies readonly PrintStartState[];
 
 export class AuthzError extends Error {}
 

@@ -1,7 +1,7 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { copyFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { copyFile, mkdir, open, readFile, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 
@@ -173,6 +173,54 @@ export async function copyModel(srcKey: string, destKey: string): Promise<void> 
     await copyFile(src, tmp);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Sliced files (src/lib/sliced.ts): hundreds of megabytes, so never held whole
+// ---------------------------------------------------------------------------
+
+export const slicedKeyFor = (): string =>
+  storageKeyFor(".stl").replace(/^models\//, "sliced/").replace(/\.stl$/, ".goo");
+
+/**
+ * Writes one piece at its place, making the file if this is the first. Not the
+ * careful dance `writeAtomically` does: whether a sliced file is whole is
+ * decided by its digest, when the last piece is in.
+ */
+export async function writePiece(key: string, offset: number, bytes: Uint8Array): Promise<void> {
+  const path = pathFor(key);
+  await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+  const fh = await open(path, constants.O_WRONLY | constants.O_CREAT, FILE_MODE);
+  try {
+    let done = 0;
+    while (done < bytes.length) done += (await fh.write(bytes, done, bytes.length - done, offset + done)).bytesWritten;
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
+/** A stored file to read parts of. The caller closes it. Null when it is not there. */
+export async function openStored(key: string): Promise<FileHandle | null> {
+  try {
+    return await open(pathFor(key), "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Digests of a stored file, read as a stream. Null when it is not there. */
+export async function digestsOf<A extends string>(key: string, ...algorithms: A[]): Promise<Record<A, string> | null> {
+  const file = await openStored(key);
+  if (!file) return null;
+  const hashes = algorithms.map((a) => [a, createHash(a)] as const);
+  for await (const part of file.createReadStream({ highWaterMark: 1024 * 1024 })) {
+    for (const [, hash] of hashes) hash.update(part as Buffer);
+  }
+  return Object.fromEntries(hashes.map(([a, hash]) => [a, hash.digest("hex")])) as Record<A, string>;
+}
+
+export const removeStored = (key: string): Promise<void> => rm(pathFor(key), { force: true });
 
 export const MIME_FOR: Record<string, string> = {
   ".stl": "model/stl",
