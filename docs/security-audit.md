@@ -1034,6 +1034,35 @@ library, change what it added there and open requests for people. Every row is a
   and a restart.
 - **It can send people notifications**, and so mail, about models it added.
 
+## Starting prints
+
+Added after the audit above: the first thing here that moves a machine.
+`PRINTER_ADDRESS` is off unless set. Every row is asserted by
+`npm run verify:printer`, against a stand-in.
+
+| The risk | What stops it |
+| --- | --- |
+| It starts onto a print that is still on the plate | A start needs an admin's confirmation from the last 30 minutes, for that one start, and none of the printer's records changed since. It is checked when Start is pressed and again just before the command. |
+| Two presses start two prints | A unique index allows one start under way, and another one use of a confirmation. The confirmation is spent in the transaction before the command. |
+| A lost answer is sent again | Nothing sends it again. The outcome is `unknown` until the printer's own records or an admin settle it. |
+| A script starts a print | The request token can attach a file. Checking, confirming and starting take an admin's session, and there is no route under `/api/helper` for them. |
+| The file is not the one that was checked | A start names it by its digest. A new file is unchecked, a changed model makes it out of date, and the printer gets an MD5 to check what arrived. |
+| A hostile `.goo` | Read from the disk with fixed-size reads and bounded loops, to its end, before it is accepted. Its pixels are never decoded, and its picture is drawn anew. |
+| The app is pointed at another machine | The address comes from the environment alone, must be private, and is looked up once for a conversation. Ports and paths are fixed. No request, form or setting can name one. |
+| The printer's address leaks | It is in no page, answer, notification or audit row, and an error never quotes it. The server's own log may. |
+| A file name reaches the printer | It is told a name made here, from the ticket and the digest. The one that was typed is only shown. |
+| Large files fill the memory or the disk | 8 MB pieces, 512 MB for a file, 4 GB for all, and removed on a rule. |
+
+**Accepted, and worth knowing:**
+
+- **SDCP has no password.** Anybody on the printer's network can start it without
+  this app, and could answer in its place. The checks here are against accidents,
+  not against somebody on your network.
+- **The confirmation is a person's word.** An exposure test, a tank cleaning or a
+  tool on the plate leaves nothing the app can read.
+- **A moment remains** between the last look and the command, in which somebody
+  can press a button at the printer. A printer that is busy refuses the command.
+
 ## Open items
 
 - **Nothing alerts automatically.** `/admin/audit` surfaces refusals but

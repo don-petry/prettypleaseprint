@@ -481,6 +481,55 @@ Searching is much nearer to that than fetching the one model somebody chose.
 
 `npm run verify:search` drives it against `scripts/stubs/search-stub.mjs`.
 
+## Starting prints
+
+`PRINTER_ADDRESS` lets an admin send an accepted ticket's sliced file to a resin
+printer and start it. The protocol is SDCP V3 (`src/lib/sdcp.ts`): JSON over a
+WebSocket, and the file over HTTP in pieces of 256 KB, which a real
+printer took far faster than the megabyte the protocol allows. What matters is not
+sending a command but when not to, and that is `src/lib/printing.ts`.
+
+**A person has to have looked.** The printer is idle with the last print still
+hanging from its plate, and no sensor says otherwise. So a start stands on a
+confirmation, which counts once, for half an hour, and until the printer is seen
+to have printed. Seen means that its list of prints, its last task's id or its
+count of film lifts is not what it was when the plate was confirmed. That is what
+recordings of real printers show; the protocol does not promise any of it, which
+is why the half hour is short.
+
+**Everything is checked twice, and the second time counts.** Once when Start is
+pressed, for an answer there and then, and again when the file has arrived,
+minutes later. What cannot be read, or is a code nobody knows, is a no. Real
+printers report states the published list does not have.
+
+**The command goes out once.** A start is a row that moves through `sending`,
+`commanding` and `printing`. One transaction makes it `commanding` and spends the
+confirmation, holding the ticket's row, and only then is the command sent. If the
+answer is lost the row is `unknown`, and there is no code that sends it again:
+what happens next is reading. The ticket moves when the printer reports that file
+under a task it did not have before, or shows it in its list of prints. After
+two and a half minutes of an idle printer that has printed nothing the start is
+called failed. Anything less clear waits for an admin to close it.
+
+**The database keeps two people apart**, not the code: one index allows one start
+under way in the whole table, another one use of a confirmation, and a constraint
+refuses a command without one.
+
+**The file never is in memory.** It comes in pieces of 8 MB at most, because the
+middleware makes Next hold a request's body, and because a proxy may refuse a
+larger one. It goes to the disk as it comes, is hashed and read from there, and
+leaves 256 KB at a time. The reader (`src/lib/goo.ts`) walks a `.goo` from
+layer to layer and never allocates by a number the file gives.
+
+**Sending outlives the request that asked for it.** It is minutes long, so the
+answer is a 202 and the page asks how it is getting on. There is no job queue: a
+row whose process has not been heard from for three minutes was cut off by a
+restart. If it was sending, nothing was started and nothing will be. If it was
+past that, it is `unknown`.
+
+`npm run verify:printer` drives it against `scripts/stubs/printer-stub.mjs`,
+which counts the commands it is given.
+
 ## Single sign-on
 
 Where a deployment switches it on, people sign in through an OpenID Connect
@@ -852,6 +901,12 @@ src/lib/
   library-upload.ts      a multipart request with a model for the library: a new entry's, or an entry's new one
   request-token.ts       REQUEST_TOKEN: read, refused when too short, compared
   helper.ts              what the request token may ask for
+  printer-address.ts     PRINTER_ADDRESS: a private host, or the app does not start
+  sdcp.ts                the printer's protocol: reading it, sending a file, and one command
+  goo.ts                 whether a sliced file is one, whole, and what it says of itself
+  sliced.ts              attaching a sliced file to a ticket, and checking it
+  sliced-retention.ts    when a sliced file is removed
+  printing.ts            the plate's confirmation and the start: every condition, and what became of it
   import.ts              fetching a model from a link, and what it refuses
   import-http.ts         what the clients for those sites share: limits, and failing in words
   import-source.ts       what counts as a link, and which sources are on
@@ -906,7 +961,8 @@ src/app/api/
   upload/                the multipart door onto intake.ts
   import/                the link door: list a model's files, import one
   stories/               list, read, withdraw
-  stories/[id]/…         advance, decline, flag, comments, priority, requeue
+  stories/[id]/…         advance, decline, flag, comments, priority, requeue, sliced, print
+  printer/               "plate clear, printer ready"
   catalog/               what can be asked for right now
   models/[id]/           the model's bytes, scoped like the ticket
   library/               list and add; [id]/ reads, edits, requests and serves one, replaces its file and puts one back
@@ -928,7 +984,7 @@ scripts/
   provider-confirms-probe.ts verify:sso's other child: the auth endpoints with OIDC_CONFIRM_WITHOUT_AUTH_TIME=true
   verify-upload.ts       upload -> board -> ticket, and printing again
   verify-import.ts       a model from a link, and every way the far end can misbehave
-  stubs/                 stand-ins for Printables, Thingiverse, the searched sites and an OIDC provider
+  stubs/                 stand-ins for Printables, Thingiverse, the searched sites, an OIDC provider and a printer
   verify-queue.ts        the queue, the flow, priority, prints by person
   verify-frr.ts          the feature-request track, filed and triaged
   verify-benefits.ts     the owner-managed benefits catalogue
