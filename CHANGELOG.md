@@ -126,6 +126,16 @@ Notable changes. Every entry names a released version; deployments pin
   migration; the previous image runs on top of it. **Read what it cannot see
   before switching it on**:
   [Starting prints from a ticket](docs/deployment.md#starting-prints-from-a-ticket).
+- **A token for a printing tool.** Set `OPERATOR_TOKEN`, a secret of its own, and
+  a tool on your machine can do what an admin tells it to, in that admin's name:
+  approve a request, attach a sliced file, pass on that the plate is clear, start
+  the print and follow it. The rules are the browser's, asking twice starts
+  nothing twice, and the audit log has the admin and the token. It can also attach
+  a print that was sent to the printer from elsewhere. A ticket moves to Printing
+  or Done only when the printer says so of that file. **Done then means that the
+  printer finished, not that the print is good.** The request token can do no more
+  than before. Off unless set. One additive migration. See
+  [A token for a printing tool](docs/deployment.md#a-token-for-a-printing-tool).
 - **A better file for a model that is already in the library.** An admin can
   replace an entry's file on its page, with one line on what changed. The entry
   keeps its number and its links, and its picture, size and surface notes come

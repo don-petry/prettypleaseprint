@@ -1063,6 +1063,39 @@ Added after the audit above: the first thing here that moves a machine.
 - **A moment remains** between the last look and the command, in which somebody
   can press a button at the printer. A printer that is busy refuses the command.
 
+## The operator token
+
+Added after the section above. `OPERATOR_TOKEN` is off unless set, and lets a tool
+do what an admin tells it to, a start included. Every row is asserted by
+`npm run verify:operator`.
+
+| The risk | What stops it |
+| --- | --- |
+| The request token becomes this one | They are two variables in two headers for two sets of routes. The app does not start serving when they are equal. |
+| It is guessed, or set to something guessable | As for the request token: 32 characters at least, compared as a digest in constant time. |
+| It is used from a page, or as a session | It is `401` outside `/api/operator` in any header, and a session is `401` inside. Another site's page is refused by its Origin. |
+| Nobody answers for what it does | Every request names an active admin, looked up each time. Every row has them and `via: operator token`. Naming somebody else is refused, and that has a row too. |
+| It finds a way around a rule | There is none of its own to go around. It calls the functions the browser's buttons call, as that admin, and they decide. |
+| It says the plate is clear out of habit | All three things have to be said, with the time of the look. One from more than five minutes ago, or from before the last start, does not count. Confirming and starting are two requests. |
+| A retry starts a second print | A start has a `requestId`, unique in the database. The same one gives the same start, also when that failed. |
+| A ticket says Printing or Done and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
+| It is used for more than it is for | There is no route to decline, delete, comment, change settings or people, or pause and stop the printer. A field that is not expected is refused. |
+| It leaks | It is in no answer, page, log line or audit row. The printer's address is not told to it either. |
+
+**Accepted, and worth knowing:**
+
+- **The person's word comes through the tool.** The app knows that the token was
+  used in somebody's name, not that they spoke. Whoever has it can start a print
+  onto whatever is on the plate. That is what it is for, and why it is a separate
+  token and off.
+- **It reads any ticket**, notes included, and the admins' names and addresses.
+- **Done means that the printer finished.** Printers report a failed print as
+  complete. The trail, the ticket and the message to the requester say so, and a
+  finished ticket does not go back.
+- **The sliced file's digest of a print from outside is the tool's word.** The
+  printer gives a file's name and its layers, and those are compared.
+- **There is no rate limit**, as for the request token.
+
 ## Open items
 
 - **Nothing alerts automatically.** `/admin/audit` surfaces refusals but

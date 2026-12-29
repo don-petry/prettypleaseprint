@@ -1143,6 +1143,58 @@ what is stored comes back with it. A file on its way to the printer when the app
 restarts is given up, and nothing is started. The migration only adds tables, so
 the previous image runs on top of it.
 
+### A token for a printing tool
+
+Off by default. For somebody who slices and prints with a tool on their own
+machine, and tells it in words what to do. With this set, that tool can do on the
+site what it was told:
+
+```sh
+OPERATOR_TOKEN="<openssl rand -hex 32>"
+```
+
+Restart the app, and the tool sends it as `X-Operator-Token` to the endpoints
+under `/api/operator`; [the API](api.md#the-operator-token) lists them. Without
+`PRINTER_ADDRESS` it can approve requests and read tickets, and the rest is `404`.
+
+- **It is not the request token.** Neither opens anything the other does. The app
+  stops if they are the same, or if this one is under 32 characters or has a space
+  in it, with a log line that names the variable and not its value.
+- **It acts for an admin, who has to be named.** Every request says which one, by
+  id. Somebody unknown, suspended or not an admin is refused. The audit log has
+  that admin, with `via: operator token` beside them.
+- **The app cannot tell whether they said it.** Whoever holds the token can say
+  that the plate is clear when nobody looked, and start a print onto the last one.
+  Give it to a tool that asks a person every time. Keep it only on the machine
+  that runs the tool.
+- **The rules are the browser's.** A start needs a checked file of the current
+  model, a look at the plate that is live and unused, and an idle printer without
+  an error. The tool has to say all three things about the plate and when they
+  looked, five minutes ago at most.
+- **What it cannot do.** Decline, delete, comment, change settings, people or
+  prices, pause or stop the printer, or learn its address.
+
+**When a ticket moves by itself.** The tool only asks. The app reads the printer
+and decides:
+
+| To | When the printer, asked at that moment, says |
+| --- | --- |
+| **Printing** | that it is printing now: for a start from the site, our file under a new task; for a print from elsewhere, the file and task that were attached, the first since a live "plate clear", which is spent by it. |
+| **Done** | that this ticket's task, of that file, is complete at its last layer. Only from Printing. |
+
+> **Done by a tool means that the printer finished, not that the print is good.**
+> A printer goes on to the last layer with nothing on the plate, and then reports
+> it complete. The requester is told that the printer finished and that somebody
+> has to look. If you want Done to mean "handed over", leave this step out of the
+> tool and move the ticket by hand.
+
+A print that failed is noted with a reason, on somebody's word. The ticket stays
+Printing: a tool can follow the next try on it, and the site itself starts only
+accepted tickets.
+
+To revoke the token, change or remove it and restart. The migration only adds a
+table and two columns, so the previous image runs on top of it.
+
 ### The owner's settings
 
 A few things are not worth an edit to `.env.docker` and a restart, so the

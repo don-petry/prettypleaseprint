@@ -274,6 +274,71 @@ fi
   ticket is `Accepted`, and while its print is being started. `507` when sliced
   files take all the room they may.
 
+## The operator token
+
+For a tool that an admin tells what to do: a slicing and printing helper on
+their own machine. It approves, attaches, passes on what they saw at the printer,
+starts, and follows the print. Off unless the instance sets `OPERATOR_TOKEN` — see
+[A token for a printing tool](deployment.md#a-token-for-a-printing-tool). Without
+it everything below is `404`, and all but the first three rows are without
+`PRINTER_ADDRESS`.
+
+Two headers on every request: **`X-Operator-Token`**, and **`X-On-Behalf-Of`** with
+the id of the admin who said so. An id that is not an active admin's is `403`. The
+token is `401` outside `/api/operator`, and a session or the request token is `401`
+inside.
+
+| | | |
+| --- | --- | --- |
+| `GET` | `/api/operator/admins` | `{ admins: [{ id, name, email }] }`: whom it can act for. The only one without `X-On-Behalf-Of`. |
+| `GET` | `/api/operator/requests/{id}` | `{ request, files }`: the ticket, and what `GET …/sliced` says. |
+| `POST` | `…/{id}/approve` | `Requested` to `Accepted`, and no other step. `{ request, moved }`; `moved` is null when it was accepted already. |
+| `GET` `POST` | `…/{id}/sliced`, `…/sliced/uploads/{uploadId}` | [Attach a sliced file](#attaching-a-sliced-file), as with the request token. |
+| `POST` | `…/{id}/sliced/check` | An admin looked through that file: `{ "sha256": "…", "lookedThrough": true }`. |
+| `POST` | `/api/operator/printer/ready` | An admin looked at the printer: `{ "plateEmpty": true, "resinReady": true, "tankReady": true, "confirmedAt": "…" }`. All four, and it starts nothing. |
+| `POST` | `…/{id}/print` | Start that file: `{ "sha256": "…", "requestId": "…" }`. `202`, or `409` with why not. `GET` says how it goes; `start.taskId` is the printer's id for the print. |
+| `POST` | `…/{id}/job` | A print that was sent from outside the site: `filename` on the printer, `modelSha256`, `sha256`, `taskId`, `layers`, `exposureS`, and optionally `layerHeightMm`, `bottomExposureS`, `bottomLayers`, `printSeconds`, `volumeMl`. A record; the ticket does not move. |
+| `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it. `{ job, moved }`. |
+| `POST` | `…/{id}/job/done` | `{ "taskId": "…" }`. Done, if the printer completed it. For a print started here too. `{ job, moved }`. |
+| `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. A note; the ticket stays `Printing`. |
+
+```bash
+api=https://print.example/api/operator
+op() { curl -sf "$api/$1" -H "x-operator-token: $OPERATOR_TOKEN" -H "x-on-behalf-of: $ADMIN_ID" "${@:2}"; }
+say() { op "$1" -H 'content-type: application/json' -d "$2"; }
+
+op requests/4/approve -X POST
+say requests/4/sliced/check "{\"sha256\":\"$SHA\",\"lookedThrough\":true}"
+# Once they have stood at the printer and said all three:
+say printer/ready '{"plateEmpty":true,"resinReady":true,"tankReady":true,"confirmedAt":"2026-01-31T09:30:00-06:00"}'
+# When they say start. Keep the id, and repeat it if no answer comes:
+id=$(uuidgen); say requests/4/print "{\"sha256\":\"$SHA\",\"requestId\":\"$id\"}"
+task=$(op requests/4/print | jq -r .start.taskId)     # once it prints
+say requests/4/job/done "{\"taskId\":\"$task\"}"       # once it has finished
+```
+
+- **Asking twice is safe.** Under a `requestId` it has seen, the answer is that
+  start, however it ended: `202` while it is under way and `200` after. To try
+  again after a failure, take a new one. The others find what they did the first
+  time and change nothing.
+- **`confirmedAt` is when they looked**, with a time zone. Refused when it is more
+  than five minutes ago or from before the last start, so that a script cannot
+  live on one look. The half hour counts from it.
+- **A print from outside needs a look as well.** Confirm the plate before sending
+  the file. Once the printer has begun it, attach the record under its task id and
+  ask for `job/printing`, within the half hour. If anything else was printed in between, or
+  somebody asked the site to start another ticket meanwhile, the confirmation no
+  longer counts and the ticket has to be moved by hand.
+- **`job/done` is what the printer says.** This task, of this file, complete at its
+  last layer, by its status or by the record it keeps. It says so of a failed print
+  as well, so look before you hand it over. `409` while it still prints, when it
+  was stopped or ended early, and when it reports another print and has no record
+  of this one.
+- **Each request that asks the printer opens a connection to it**, and it has few.
+  Every ten seconds or more is often enough.
+- **A field that is not in the table is `400`**, and so is one left out. Every
+  refusal by a rule is on the audit log.
+
 ## Errors
 
 One shape, everywhere, and the message is written for a person:
