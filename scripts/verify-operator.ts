@@ -897,6 +897,14 @@ async function main() {
         (await of("task-a")).length === 1 && (await of("task-b"))[0]?.state === "replaced", returned.text);
   const fixed = await put(wrong, "task-a", { layers: 41 });
   check("a wrong number of layers can be put right", fixed.status === 201 && fixed.body.job.about.layers === 41 && (await of("task-a")).length === 1, fixed.text);
+  const finer = await put(wrong, "task-a", { layers: 41, bottomLayers: 6 });
+  check("and so can a figure that need not be given", finer.status === 201 && finer.body.job.about.bottomLayers === 6 && finer.body.job.about.layers === 41 &&
+        (await of("task-a")).length === 1, finer.text);
+  const fewer = await put(wrong, "task-a", { layers: 41, bottomLayers: undefined });
+  check("or left out after all", fewer.status === 201 && fewer.body.job.about.bottomLayers == null && (await of("task-a")).length === 1, fewer.text);
+  const [asItWas] = await of("task-a");
+  await put(wrong, "task-a", { layers: 41, bottomLayers: undefined });
+  check("the same figures again leave the record as it is", (await of("task-a"))[0]?.id === asItWas?.id);
   const taken = await put(meant, "task-a");
   const takenRow = (await trail("print.attached", storyRef(meant.id))).at(-1);
   check("on the wrong ticket: it goes to the right one, and is on that alone", taken.status === 201 && (await of("task-a")).map((j) => j.storyId).join() === String(meant.id) &&

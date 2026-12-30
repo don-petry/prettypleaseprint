@@ -151,6 +151,10 @@ async function letGo(tx: Prisma.TransactionClient, job: PrintJob, storyId: numbe
   return elsewhere;
 }
 
+/** Whether two records say the same of a print. One that was not given is a difference too. */
+const sameFigures = (was: JobAbout, now: JobAbout) =>
+  ([...new Set([...Object.keys(was), ...Object.keys(now)])] as (keyof JobAbout)[]).every((key) => (was[key] ?? null) === (now[key] ?? null));
+
 /**
  * A print that was sent to the printer from outside the site. Only a record:
  * the ticket does not move, and the printer is not asked.
@@ -174,9 +178,8 @@ export async function attachPrintJob(actor: Actor, storyId: number, body: unknow
       const same = await tx.printJob.findUnique({ where: { taskId } });
       if (same && !tickets.includes(same.storyId)) throw new Refusal("Somebody else did that at the same moment. Look again.");
       if (same) {
-        const { layers, exposureS } = same.about as JobAbout;
         if (same.storyId === storyId && same.state !== "replaced" && same.filename === filename && same.sha256 === sha256 &&
-          same.modelSha256 === modelSha256 && layers === about.layers && exposureS === about.exposureS) return same;
+          same.modelSha256 === modelSha256 && sameFigures(same.about as JobAbout, about)) return same;
       }
       if (await tx.printStart.count({ where: { taskId } })) throw new Refusal("That print was started from here, and is on its ticket already.");
       if (story.storageKey !== storageKey) throw new Refusal("The ticket was changed meanwhile. Look again.");
