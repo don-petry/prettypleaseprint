@@ -86,6 +86,10 @@ const inTurn = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => db.$tr
   return work(tx);
 }, { timeout: 60_000, maxWait: 20_000 });
 
+/** The tickets that have this print on record, by their numbers. */
+const onRecord = async (tx: Prisma.TransactionClient, taskId: string) =>
+  (await tx.story.findMany({ where: onIt(taskId), select: { id: true }, orderBy: { id: "asc" } })).map((s) => s.id);
+
 /**
  * Which tickets it is for, and when the print was.
  *
@@ -97,11 +101,11 @@ const inTurn = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => db.$tr
 async function printOn(taskId: string, named: number[] | undefined): Promise<{ tickets: number[]; printedAt: Date }> {
   if (printerConfigured()) {
     if (named) throw problem(400, "tickets: leave them out. The record of the print says which were on the plate.");
-    const on = await db.story.findMany({ where: onIt(taskId), select: { id: true }, orderBy: { id: "asc" } });
+    const on = await onRecord(db, taskId);
     if (on.length === 0) throw problem(409, "No ticket has that print on record. Attach the print first.");
     const job = await db.printJob.findUnique({ where: { taskId } });
     const start = await db.printStart.findFirst({ where: { taskId } });
-    return { tickets: on.map((s) => s.id), printedAt: job?.printingAt ?? start?.endedAt ?? job?.createdAt ?? new Date() };
+    return { tickets: on, printedAt: job?.printingAt ?? start?.endedAt ?? job?.createdAt ?? new Date() };
   }
   if (!named) throw problem(400, "tickets: name every ticket on the plate.");
   const tickets = [...new Set(named)];
@@ -134,6 +138,13 @@ export async function openReplay(actor: Actor, body: unknown) {
     await sweepReplays();
     const audit = await auditRow({ action: "replay.tickets", actor, subject: "replay", detail: { taskId, tickets: tickets.map(storyRef) } });
     const dropped: string[] = [];
+    // Adding a ticket waits for whoever holds it, and has others wait for this.
+    // So the record is looked at once more after that.
+    const stillOn = async (tx: Prisma.TransactionClient) => {
+      if (printerConfigured() && (await onRecord(tx, taskId)).join() !== tickets.join()) {
+        throw problem(409, "The record of that print was changed at the same moment. Send it again.");
+      }
+    };
     const answer = await inTurn(async (tx) => {
       const there = await tx.printReplay.findMany({ where: { taskId }, include: WITH_TICKETS });
       const same = there.filter((r) => r.sha256 === sha256 && r.fileSize === size).sort((a, b) => Number(!a.completedAt) - Number(!b.completedAt))[0];
@@ -142,6 +153,7 @@ export async function openReplay(actor: Actor, body: unknown) {
         if (now.length !== tickets.length || !now.every((id) => tickets.includes(id))) {
           await tx.printReplayTicket.deleteMany({ where: { replayId: same.id } });
           await tx.printReplayTicket.createMany({ data: tickets.map((storyId) => ({ replayId: same.id, storyId })) });
+          await stillOn(tx);
           if (same.completedAt) await tx.auditEvent.create({ data: audit });
         }
         return tx.printReplay.findUniqueOrThrow({ where: { id: same.id }, include: WITH_TICKETS });
@@ -154,13 +166,15 @@ export async function openReplay(actor: Actor, body: unknown) {
       if (Number(_sum.fileSize ?? 0) + size > replayTotalBytes()) {
         throw problem(507, "There is no room for this replay. The oldest go when their time is up; REPLAY_MAX_GB and REPLAY_KEEP_DAYS say how much and how long.");
       }
-      return tx.printReplay.create({
+      const opened = await tx.printReplay.create({
         data: {
           taskId, storageKey: replayKeyFor(), fileSize: size, sha256, printedAt, sentBy: signature(actor),
           tickets: { create: tickets.map((storyId) => ({ storyId })) },
         },
         include: WITH_TICKETS,
       });
+      await stillOn(tx);
+      return opened;
     });
     await discardReplays(dropped);
     return answer.completedAt ? { replay: sentResource(answer), upload: null } : { replay: null, upload: uploadResource(answer) };
@@ -191,7 +205,10 @@ export async function takeReplayPiece(actor: Actor, id: string, request: Request
   }, { timeout: 60_000, maxWait: 20_000 });
 }
 
-/** The file is whole, is the one that was named, and is a video a browser plays. Otherwise it is removed. */
+/**
+ * The file is whole, is the one that was named, is a video a browser plays, and
+ * is still some ticket's. Otherwise it is removed.
+ */
 export async function finishReplay(actor: Actor, id: string) {
   assertMaySend(actor);
   const upload = await uploadOr404(db, id);
@@ -209,12 +226,15 @@ export async function finishReplay(actor: Actor, id: string) {
     if (digests.sha256 !== upload.sha256) return refuse(422, "What arrived is not the file you named: its SHA-256 is another one. Send it again.");
     if (typeof video === "string") return refuse(422, MP4_PROBLEM[video]);
 
-    const audit = await auditRow({
-      action: "replay.attached", actor, subject: "replay",
-      detail: { taskId: upload.taskId, tickets: upload.tickets.map((t) => storyRef(t.storyId)), bytes: upload.fileSize, sha256: upload.sha256 },
-    });
-    const { finished, before } = await inTurn(async (tx) => {
-      const { taskId } = await uploadOr404(tx, id);
+    const done = await inTurn(async (tx) => {
+      // Held, so that a record that goes to another ticket now waits for this.
+      await tx.$queryRaw`SELECT "storyId" FROM "printReplayTicket" WHERE "replayId" = ${id} FOR UPDATE`;
+      const { taskId, tickets } = await uploadOr404(tx, id);
+      if (tickets.length === 0) return null;
+      const audit = await auditRow({
+        action: "replay.attached", actor, subject: "replay",
+        detail: { taskId, tickets: tickets.map((t) => storyRef(t.storyId)), bytes: upload.fileSize, sha256: upload.sha256 },
+      });
       const before = await tx.printReplay.findMany({ where: { taskId, completedAt: { not: null } }, select: { id: true, storageKey: true } });
       await tx.printReplay.deleteMany({ where: { id: { in: before.map((r) => r.id) } } });
       const { width, height, seconds } = video;
@@ -222,9 +242,9 @@ export async function finishReplay(actor: Actor, id: string) {
       await tx.auditEvent.create({ data: audit });
       return { finished, before };
     });
-    await discardReplays(before.map((r) => r.storageKey));
-    await sweepReplays();
-    return { replay: sentResource(finished) };
+    if (!done) return refuse(409, "The print is no longer on record for any ticket that this was sent for. Open it again.");
+    await discardReplays(done.before.map((r) => r.storageKey));
+    return { replay: sentResource(done.finished) };
   });
 }
 

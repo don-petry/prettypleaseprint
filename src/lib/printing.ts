@@ -784,6 +784,21 @@ export async function replaceAttached(tx: Prisma.TransactionClient, storyIds: nu
   return on.map((row) => row.storyId);
 }
 
+/**
+ * Removes the record of a print, unless the printer was seen printing it, and
+ * with it what its tickets had by it: whoever is not among `stay` has no replay
+ * of that print any more, because it was never theirs. Gives back those. Every
+ * record that turns out to be wrong goes through here.
+ */
+export async function dropRecord(tx: Prisma.TransactionClient, taskId: string, stay: number[]): Promise<number[]> {
+  const job = await tx.printJob.findFirst({ where: { taskId, printingAt: null }, include: { tickets: true } });
+  if (!job) return [];
+  await tx.printJob.delete({ where: { id: job.id } });
+  const others = job.tickets.map((line) => line.storyId).filter((id) => !stay.includes(id));
+  await tx.printReplayTicket.deleteMany({ where: { storyId: { in: others }, replay: { taskId } } });
+  return others;
+}
+
 export async function isAdmin(tx: Prisma.TransactionClient, id: string): Promise<boolean> {
   const user = await tx.user.findUnique({ where: { id }, select: { role: true, banned: true } });
   return user?.role === "admin" && !user.banned;
@@ -809,7 +824,7 @@ async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promi
     if (count === 0) return null;
     // This print is the start's. A record of it that was attached by mistake, to
     // whichever tickets, would keep how it ended from being written.
-    await tx.printJob.deleteMany({ where: { taskId, printingAt: null } });
+    await dropRecord(tx, taskId, [start.storyId]);
     // One that was attached from elsewhere and never seen has lost its place.
     await replaceAttached(tx, [start.storyId]);
     const accepted = { id: start.storyId, status: "Accepted" } as const;

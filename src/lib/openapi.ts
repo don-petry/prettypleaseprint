@@ -1427,7 +1427,7 @@ function operatorPaths(printer: boolean, camera: boolean) {
           "200": json("It is here already.", { type: "object", properties: { replay: sent, upload: { type: "null" } } }),
           "400": errorResponse("A field did not parse."),
           "404": errorResponse("No such ticket."),
-          "409": errorResponse("No ticket has that print on record, or one that was named cannot have been on a plate."),
+          "409": errorResponse("No ticket has that print on record, its record was being changed, or a ticket that was named cannot have been on a plate."),
           "413": errorResponse("Larger than the cap."),
           "507": errorResponse("No room left for replays."),
           ...errors,
@@ -1453,12 +1453,12 @@ function operatorPaths(printer: boolean, camera: boolean) {
       post: {
         ...common,
         summary: "Say that a replay is whole",
-        description: "It has to be the file that was named, and an MP4 with one H.264 picture track and no sound. Otherwise it is removed.",
+        description: "It has to be the file that was named, and an MP4 with one H.264 picture track and no sound, and some ticket it was opened for still has to be on the record of the print. Otherwise it is removed.",
         parameters: [replayId],
         responses: {
           "200": json("It can be watched.", { type: "object", properties: { replay: sent } }),
           "404": errorResponse("No such upload."),
-          "409": errorResponse("Not all of it has arrived."),
+          "409": errorResponse("Not all of it has arrived, or the print is on record for none of its tickets any more."),
           "422": errorResponse("Another file, or not a video this takes."),
           ...errors,
         },

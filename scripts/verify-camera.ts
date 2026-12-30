@@ -612,6 +612,37 @@ async function main() {
   check("and the other has it once it is sent for that one", (await get(aylaB, {}, hersUrl)).status === 200 && (await get(brunoB, {}, hersUrl)).status === 404, again4.text);
   await op("DELETE", `/${again4.body.replay?.id}`);
 
+  // The record goes to another ticket between the last piece and the word that that was all.
+  const lastFilm = replayFile(8, 200_000);
+  await attach(notHis);
+  const lastUp = (await named("plate-4", lastFilm)).body.upload.id as string;
+  await op("PUT", `/${lastUp}?offset=0`, lastFilm);
+  await attach(hers);
+  const [tooLate, filed] = [await op("POST", `/${lastUp}`), (await trail("replay.attached")).length];
+  check("an upload that has no ticket left is refused, and not said to be there",
+        tooLate.status === 409 && /on record/.test(tooLate.body?.error ?? "") && await db.printReplay.count({ where: { taskId: "plate-4" } }) === 0 &&
+        !JSON.stringify((await trail("replay.attached"))[filed - 1]?.detail).includes(sha256(lastFilm)), tooLate.text);
+  const resent = await sendReplay("plate-4", [hers], lastFilm);
+  check("  sent again it is for the right one", resent.body?.replay?.tickets.join() === String(hers), resent.text);
+  await op("DELETE", `/${resent.body.replay?.id}`);
+
+  // And while the upload is being opened: it waits for the ticket, which is let go of meanwhile.
+  await attach(notHis);
+  let opening: Promise<Answer> | undefined;
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "story" WHERE "id" = ${notHis} FOR UPDATE`;
+    opening = named("plate-4", lastFilm);
+    for (let i = 0, waits = 0; i < 60 && !waits; i++) {
+      await pause(50);
+      [{ n: waits }] = await db.$queryRaw<[{ n: number }]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "query" LIKE '%"printReplayTicket"%'`;
+    }
+    await tx.printJobTicket.updateMany({ where: { job: { taskId: "plate-4" } }, data: { storyId: hers } });
+  }, { timeout: 15_000 });
+  const opens = await opening!;
+  check("one that is opened while the record moves is refused, and the first ticket gets nothing",
+        opens.status === 409 && await db.printReplayTicket.count({ where: { storyId: notHis } }) === 0, opens.text);
+  await db.printReplay.deleteMany({ where: { taskId: "plate-4" } });
+
   await opened("plate-2", [mug], replayFile(4));
   await db.printReplay.updateMany({ where: { completedAt: null }, data: { createdAt: new Date(Date.now() - 25 * 3_600_000) } });
   await db.printReplay.update({ where: { id: both[1].id }, data: { completedAt: new Date(Date.now() - 91 * 86_400_000) } });
@@ -717,6 +748,14 @@ async function inABrowser({ aylaB, brunoB, chloeB, rubenB, mug, lamp, sendReplay
     await camera("/_set", { still: "dark" });
     check("a dark one is said to be dark", await old.waitForFunction(() => document.body.innerText.includes("It is dark in there"), { timeout: 8_000 }).then(() => true, () => false));
     await old.close();
+    const began = (await seen()).asked.length;
+    await camera("/_set", { live: "silent", still: "ok" });
+    const silent = await tab(aylaB);
+    await silent.goto(`${APP}/watch`);
+    const gotStills = await state(silent, "stills", 40_000);
+    const askedLive = (await seen()).asked.slice(began).filter((a) => a.url.includes("stream.mp4")).length;
+    check("a video that begins and never has a picture gives way to stills, after two tries", gotStills && askedLive === 2, { gotStills, askedLive });
+    await silent.close();
     await camera("/_set", { live: "error", still: "error" });
     const broken = await tab(aylaB);
     await broken.goto(`${APP}/watch`);

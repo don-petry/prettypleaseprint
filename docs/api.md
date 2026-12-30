@@ -407,6 +407,15 @@ say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
   were given, and are not held against the quantity that was asked for.
 - The site's own **Start print** is for one ticket.
 
+A session can send a `requestId` as well, to `POST /api/stories/{id}/print`, with the
+same effect: a name used before gives the start it was used for, `202` while that is
+under way and `200` once it has ended. There it can be left out.
+
+There is one thing that the look on the ticket's page does not catch. It has no
+`confirmedAt`: it counts from the press of the button, and the printer is read right
+then. **A print that was started and stopped again between somebody's look and their
+press goes unnoticed.**
+
 ### Sending a replay
 
 A short video of a whole print, for the tickets that were on the plate. Where there is
@@ -435,7 +444,8 @@ fi
 
 - **The record of the print decides who may watch**: whoever may open one of the
   tickets on its plate. After the record was corrected, send the same file again and
-  the replay goes by the new one. A replay whose last ticket is gone is removed.
+  the replay goes by the new one. A ticket whose record goes has the replay no longer.
+  One with no ticket left is removed, and an upload with none is `409` when you finish it.
 - **The print has to be on record first**: started from the site, or
   attached with `prints` or `…/job`.
 - **Without a `PRINTER_ADDRESS`** there are no such records. Then `taskId` is any name
@@ -445,15 +455,6 @@ fi
   the one before, once it is whole.
 - It has to be an MP4 with one H.264 picture track, no sound and a length. Anything
   else is `422` and is removed. An upload that is not finished within a day is too.
-
-A session can send a `requestId` as well, to `POST /api/stories/{id}/print`, with the
-same effect: a name used before gives the start it was used for, `202` while that is
-under way and `200` once it has ended. There it can be left out.
-
-There is one thing that the look on the ticket's page does not catch. It has no
-`confirmedAt`: it counts from the press of the button, and the printer is read right
-then. **A print that was started and stopped again between somebody's look and their
-press goes unnoticed.**
 
 ## Errors
 

@@ -1022,10 +1022,22 @@ async function main() {
   let theirs = "";
   for (let i = 0; i < 50 && !theirs; i++) { await pause(100); theirs = (await printer("/_seen")).state.taskId as string; }
   const mistaken = await job(astray.id, { ...slice, modelSha256: astray.model, taskId: theirs });
+  /** A replay of it was sent as well, for these. Only what the database has of it. */
+  const film = (on: number[]) => db.printReplay.create({ data: {
+    taskId: theirs, storageKey: `film-${on.join("-")}`, fileSize: 1, received: 1, sha256: "d".repeat(64), sentBy: "x",
+    printedAt: new Date(), completedAt: new Date(), tickets: { create: on.map((storyId) => ({ storyId })) },
+  } });
+  const filmOn = async () => (await aylaB.send("GET", "/api/replays")).body.replays.flatMap((r: { tickets: { id: number }[] }) => r.tickets.map((t) => t.id)).join();
+  await film([astray.id]);
+  const filmBefore = await filmOn();
   await pause(1_000);
   const cleared = await until(both.id, ["printing", "failed"], 25_000);
   check("while the start is open it can be", mistaken.status === 201, mistaken.text);
   check("  once the start knows its print, the mistaken record is gone", cleared.body.start.taskId === theirs && (await of(theirs)).length === 0, JSON.stringify(await of(theirs)));
+  const filmAfter = await filmOn();
+  check("  and its ticket no longer has the replay that was sent for it", filmBefore === String(astray.id) && filmAfter === "", `${filmBefore} | ${filmAfter}`);
+  await db.printReplay.deleteMany();
+  await film([both.id, astray.id]);
   // As if it had been written at that very moment.
   if ((await of(theirs)).length === 0) await db.printJob.create({ data: {
     taskId: theirs, filename: "x.goo", sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x",
@@ -1035,6 +1047,8 @@ async function main() {
   const settled = await ended(both.id, theirs, "failed", "Came off the plate");
   check("  and one that is there all the same does not stand in the way of how it ended", settled.body?.moved?.to === "Accepted" &&
         (await of(theirs)).map((j) => `${j.storyId} ${j.state}`).join() === `${both.id} failed` && (await statusOf(astray.id)) === "Accepted", settled.text);
+  check("  and then too only its own ticket keeps the replay", (await filmOn()) === String(both.id), await filmOn());
+  await db.printReplay.deleteMany();
 
   // ------------------------------------------------------------------
   section("one plate, several requests");

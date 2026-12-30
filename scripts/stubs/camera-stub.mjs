@@ -42,7 +42,7 @@ function frame(n) {
 }
 
 const fresh = () => ({
-  /** ok, error, hang, stall (begins and stops), cut (ends after a second), redirect, sound, junk, endless (a video that never gets to its description) */
+  /** ok, error, hang, stall (begins and stops), silent (says what it is and has no frame), cut (ends after a second), redirect, sound, junk, endless (a video that never gets to its description) */
   live: "ok",
   /** ok, dark, error, hang, redirect, junk, half */
   still: "ok",
@@ -81,6 +81,7 @@ const camera = createServer((request, response) => {
   const timer = setInterval(() => {
     if (how === "endless") return response.write(n++ ? Buffer.alloc(1024 * 1024, 0x20) : Buffer.from("ffffffff66726565", "hex"));
     if (n === 0) response.write(START.subarray(40));
+    if (how === "silent") return n++;
     if (how === "stall" && n > 2) return;
     if (how === "cut" && n > 10) return response.end();
     response.write(frame(n++));

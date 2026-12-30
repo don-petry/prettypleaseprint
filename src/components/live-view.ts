@@ -52,7 +52,7 @@ export function watchCamera(video: HTMLVideoElement, say: (report: LiveReport) =
 
   const giveBack = () => { if (at) void fetch(at, { method: "DELETE", keepalive: true }).catch(() => {}); };
 
-  /** One connection's worth of video. Returns the answer's status if there was none to play. */
+  /** One connection's worth of video. Returns the answer's status, or 502 if none of it could be played. */
   async function play(Source: typeof MediaSource): Promise<number> {
     const answer = await fetch(`${at}/live`, { signal });
     const type = answer.headers.get("content-type") ?? "";
@@ -80,7 +80,8 @@ export function watchCamera(video: HTMLVideoElement, say: (report: LiveReport) =
     let begun = false;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return 200;
+      // One that only said what it is counts as failed, or it would be asked for ever.
+      if (done) return begun ? 200 : 502;
       await settled(() => buffer.appendBuffer(value));
       if (buffer.buffered.length === 0) continue;
       const [first, last] = [buffer.buffered.start(0), buffer.buffered.end(buffer.buffered.length - 1)];
