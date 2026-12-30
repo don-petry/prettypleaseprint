@@ -23,8 +23,9 @@ import { MAX_REPLAY_BYTES, SLICED_PIECE_BYTES, formatBytes } from "@/lib/upload-
  *
  * Whatever records the camera makes them, outside the app, and sends them with
  * the operator token, in pieces as a sliced file is (src/lib/sliced.ts). There
- * is one per plate. The printer's id for the print names it, and the sender says
- * which requests were on that plate.
+ * is one per plate. The printer's id for the print names it, and the record of the
+ * print (src/lib/print-job.ts) says which requests were on that plate. Only where
+ * there is no printer, and so no record, the sender says it.
  *
  * **Who may watch one is not decided here.** It is whoever may open one of its
  * tickets, which is `storyScope`, the rule every other screen goes by. And what
@@ -40,8 +41,8 @@ export const REPLAYS_A_PAGE = 24;
 
 const OpenSchema = z.strictObject({
   taskId: z.string("give the printer’s id for the print.").regex(/^[\w.:-]{1,80}$/, "is not a printer’s task id."),
-  /** Every request that was on the plate, by the number in its address. */
-  tickets: z.array(z.number().int().min(1).max(2_147_483_647)).min(1, "name every ticket on the plate.").max(50),
+  /** Every request that was on the plate, where there is no printer to know it from. */
+  tickets: z.array(z.number().int().min(1).max(2_147_483_647)).min(1, "name every ticket on the plate.").max(50).optional(),
   size: z.number().int().min(1),
   sha256: z.string().trim().toLowerCase().regex(/^[0-9a-f]{64}$/, "must be 64 hexadecimal digits."),
 });
@@ -86,22 +87,30 @@ const inTurn = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => db.$tr
 }, { timeout: 60_000, maxWait: 20_000 });
 
 /**
- * The tickets, all of them there and past being asked for, and one with this
- * print on record. Without a printer nothing puts a print on record, and then
- * the sender's word is all there is. Returns when the print was.
+ * Which tickets it is for, and when the print was.
+ *
+ * With a printer the record of the print says who was on its plate, and the
+ * sender has no say in it: the list decides who may watch. Without one nothing
+ * puts a print on record, and the sender's word is all there is. Then every
+ * ticket named has to be there and past being asked for.
  */
-async function printOn(taskId: string, tickets: number[]): Promise<Date> {
+async function printOn(taskId: string, named: number[] | undefined): Promise<{ tickets: number[]; printedAt: Date }> {
+  if (printerConfigured()) {
+    if (named) throw problem(400, "tickets: leave them out. The record of the print says which were on the plate.");
+    const on = await db.story.findMany({ where: onIt(taskId), select: { id: true }, orderBy: { id: "asc" } });
+    if (on.length === 0) throw problem(409, "No ticket has that print on record. Attach the print first.");
+    const job = await db.printJob.findUnique({ where: { taskId } });
+    const start = await db.printStart.findFirst({ where: { taskId } });
+    return { tickets: on.map((s) => s.id), printedAt: job?.printingAt ?? start?.endedAt ?? job?.createdAt ?? new Date() };
+  }
+  if (!named) throw problem(400, "tickets: name every ticket on the plate.");
+  const tickets = [...new Set(named)];
   const stories = await db.story.findMany({ where: { id: { in: tickets } }, select: { id: true, status: true } });
   const missing = tickets.filter((id) => !stories.some((s) => s.id === id));
   if (missing.length) throw problem(404, `There is no ticket ${missing.join(", ")}.`);
   const early = stories.find((s) => s.status === "Requested" || s.status === "Declined");
   if (early) throw problem(409, `${storyRef(early.id)} is ${early.status.toLowerCase()}. It cannot have been on the plate.`);
-  if (printerConfigured() && !(await db.story.count({ where: { AND: [{ id: { in: tickets } }, onIt(taskId)] } }))) {
-    throw problem(409, "None of those tickets has that print on record. Attach the print first.");
-  }
-  const job = await db.printJob.findUnique({ where: { taskId } });
-  const start = await db.printStart.findFirst({ where: { taskId } });
-  return job?.printingAt ?? start?.endedAt ?? job?.createdAt ?? new Date();
+  return { tickets, printedAt: new Date() };
 }
 
 /**
@@ -109,8 +118,7 @@ async function printOn(taskId: string, tickets: number[]): Promise<Date> {
  * finished one, or the unfinished one to go on with. Another file for the same
  * print takes the place of the one before, once it is whole.
  *
- * `tickets` is all of them, each time: sent again with others, it corrects who
- * may watch.
+ * Who may watch is worked out each time, so sending it again corrects that.
  */
 export async function openReplay(actor: Actor, body: unknown) {
   assertMaySend(actor);
@@ -120,10 +128,9 @@ export async function openReplay(actor: Actor, body: unknown) {
     throw problem(400, `${issue?.path.join(".") || "body"}: ${issue?.message ?? "not valid."}`);
   }
   const { taskId, size, sha256 } = parsed.data;
-  const tickets = [...new Set(parsed.data.tickets)];
   return audited(actor, taskId, async () => {
     if (size > MAX_REPLAY_BYTES) throw problem(413, `A replay can be ${formatBytes(MAX_REPLAY_BYTES)} at most.`);
-    const printedAt = await printOn(taskId, tickets);
+    const { tickets, printedAt } = await printOn(taskId, parsed.data.tickets);
     await sweepReplays();
     const audit = await auditRow({ action: "replay.tickets", actor, subject: "replay", detail: { taskId, tickets: tickets.map(storyRef) } });
     const dropped: string[] = [];
@@ -246,9 +253,14 @@ async function shown(actor: Actor, where: Prisma.PrintReplayWhereInput, take: nu
       tickets: { where: { story: storyScope(actor) }, orderBy: { storyId: "asc" }, select: { story: { select: { id: true, title: true } } } },
     },
   });
-  const jobs = await db.printJob.findMany({ where: { taskId: { in: rows.map((r) => r.taskId) } }, select: { taskId: true, state: true } });
+  // Theirs again: how somebody else's piece came out is not for them.
+  const lines = await db.printJobTicket.findMany({
+    where: { job: { taskId: { in: rows.map((r) => r.taskId) } }, story: storyScope(actor) }, select: { state: true, job: { select: { taskId: true } } },
+  });
   return rows.map(({ taskId, tickets, printedAt, fileSize, ...row }) => {
-    const state = jobs.find((j) => j.taskId === taskId)?.state;
+    const states = new Set(lines.filter((line) => line.job.taskId === taskId).map((line) => line.state));
+    // Several that ended in different ways have no one word for it.
+    const state = states.size === 1 ? [...states][0] : null;
     return {
       ...row,
       size: fileSize,

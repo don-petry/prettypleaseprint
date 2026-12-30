@@ -1249,8 +1249,8 @@ for those who may open that ticket. For everybody else it says that something is
 
 **Replays** are short videos of a whole print. The app does not make them: whatever
 records your camera does, and a tool sends each in with
-[the operator token](#a-token-for-a-printing-tool), saying which tickets were on the
-plate. [The API](api.md#sending-a-replay) has how. It takes an MP4 with H.264 and no
+[the operator token](#a-token-for-a-printing-tool). The record of the print says which
+tickets were on the plate; without a `PRINTER_ADDRESS` the tool has to. [The API](api.md#sending-a-replay) has how. It takes an MP4 with H.264 and no
 sound, of up to 512 MB.
 
 - **Whoever may open one of those tickets may watch**, and nobody else. They are told
@@ -1260,8 +1260,8 @@ sound, of up to 512 MB.
   until old ones are past their time.
 - The app has no timer. One past its time is shown to nobody from then on, and its
   file goes the next time one is sent or somebody opens **Replays**. With
-  `CAMERA_URL` taken out again nobody can do either, so the files stay: remove
-  the replays first if you want them gone.
+  `CAMERA_URL` taken out again nobody can do either, so the files stay, except those of a ticket that is
+  withdrawn: remove the replays first if you want them gone.
 
 The migration only adds two tables and a column, so the previous image runs on top
 of it. It shows no replays and leaves their files alone.

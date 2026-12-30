@@ -16,7 +16,7 @@ import {
   storyScope,
   type Actor,
 } from "@/lib/scope";
-import { sweepReplays } from "@/lib/replay-retention";
+import { dropUnticketed } from "@/lib/replay-retention";
 import { discardSliced, sweepSliced } from "@/lib/sliced-retention";
 import { copyModel, deleteModel, storageKeyFor } from "@/lib/storage";
 import { extensionOf } from "@/lib/models";
@@ -630,12 +630,15 @@ export async function withdrawStory(actor: Actor, id: number) {
       throw problem(409, `${ref} is being started on the printer. Ask ${await printerName()} instead.`);
     }
     const files = await tx.slicedFile.findMany({ where: { storyId: story.id, removedAt: null }, select: { storageKey: true } });
+    const prints = await tx.printJobTicket.findMany({ where: { storyId: story.id }, select: { jobId: true } });
     await tx.story.delete({ where: { id: story.id } });
+    // One that others share stays, as theirs.
+    await tx.printJob.deleteMany({ where: { id: { in: prints.map((p) => p.jobId) }, tickets: { none: {} } } });
     return files;
   });
   await Promise.all(sliced.map((file) => discardSliced(file.storageKey)));
   // A failed first try may have left a replay that was only this ticket's.
-  await sweepReplays().catch((error) => console.error("[replays] not swept", error));
+  await dropUnticketed().catch((error) => console.error("[replays] not swept", error));
 
   // After the row is gone, so a failure here cannot leave a story pointing at
   // an object that is not there. The reverse would be worse: an orphaned

@@ -247,6 +247,7 @@ async function main() {
   await db.printReplay.deleteMany();
   await rm(join(MODELS_ROOT, "replays"), { recursive: true, force: true });
   await db.story.deleteMany();
+  await db.printJob.deleteMany();
   await db.printerConfirmation.deleteMany();
   await db.session.deleteMany();
   await db.invite.deleteMany();
@@ -424,8 +425,9 @@ async function main() {
       data: { byId: admin.id, byName: "Ruben", expiresAt: printingAt, spentAt: printingAt, printerId: "00000000000stand", history: [], taskId: "", film: null },
     });
     return db.printJob.create({ data: {
-      storyId, taskId, filename: "plate.goo", modelSha256: "0".repeat(64), sha256: "1".repeat(64), about: { layers: 100 }, byId: admin.id, byName: "Ruben",
-      state, printingAt, confirmationId: look.id, note: state === "failed" ? "Ayla’s vase fell off" : null,
+      taskId, filename: "plate.goo", sha256: "1".repeat(64), about: { layers: 100 }, byId: admin.id, byName: "Ruben",
+      printingAt, confirmationId: look.id,
+      tickets: { create: { storyId, modelSha256: "0".repeat(64), state, note: state === "failed" ? "Ayla’s vase fell off" : null } },
     } });
   }
 
@@ -453,7 +455,18 @@ async function main() {
   section("sending a replay");
   const op = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
     nobody.send(method, `/api/operator/replays${path}`, body, { "x-operator-token": TOKEN, "x-on-behalf-of": kwame.id, ...headers });
-  const opened = (taskId: string, tickets: number[], file: Buffer) => op("POST", "", { taskId, tickets, size: file.length, sha256: sha256(file) });
+  /** As if these, and no others, had been attached to that print. */
+  async function onPlate(taskId: string, tickets: number[]) {
+    const print = await db.printJob.findUnique({ where: { taskId }, include: { tickets: true } });
+    if (!print) return;
+    await db.printJobTicket.deleteMany({ where: { jobId: print.id, storyId: { notIn: tickets } } });
+    await db.printJobTicket.createMany({ skipDuplicates: true, data: tickets.map((storyId) => ({ jobId: print.id, storyId, modelSha256: "0".repeat(64), state: print.tickets[0]!.state })) });
+  }
+  const named = (taskId: string, file: Buffer) => op("POST", "", { taskId, size: file.length, sha256: sha256(file) });
+  async function opened(taskId: string, tickets: number[], file: Buffer) {
+    await onPlate(taskId, tickets);
+    return named(taskId, file);
+  }
   async function sendReplay(taskId: string, tickets: number[], file: Buffer, piece = 8 * 1024 * 1024): Promise<Answer> {
     const r = await opened(taskId, tickets, file);
     if (!r.body?.upload) return r;
@@ -471,16 +484,17 @@ async function main() {
   check("a session does nothing there, nor the wrong token, nor nobody’s name",
         (await rubenB.send("POST", "/api/operator/replays", {})).status === 401 && (await op("POST", "", {}, { "x-operator-token": `${TOKEN}x` })).status === 401 &&
         (await op("POST", "", {}, { "x-on-behalf-of": ayla.id })).status === 403);
-  const nonsense = await Promise.all([{}, { taskId: "../x", tickets: [mug], size: 1, sha256: "0".repeat(64) }, { taskId: "plate-1", tickets: [], size: 1, sha256: "0".repeat(64) }, { taskId: "plate-1", tickets: [mug], size: 1, sha256: "0".repeat(64), url: "http://x" }].map((b) => op("POST", "", b)));
+  const nonsense = await Promise.all([{}, { taskId: "../x", tickets: [mug], size: 1, sha256: "0".repeat(64) }, { taskId: "plate-1", size: 0, sha256: "0".repeat(64) }, { taskId: "plate-1", size: 1, sha256: "0".repeat(64), url: "http://x" }].map((b) => op("POST", "", b)));
   check("what does not say enough, or says more, is a 400", nonsense.every((r) => r.status === 400), nonsense.map((r) => r.text));
-  check("a ticket that is not there is named", (await opened("plate-1", [mug, 999_999], film)).body.error === "There is no ticket 999999.");
-  check("one that was only asked for cannot have been printed", (await opened("plate-1", [mug, fresh], film)).status === 409);
+  const claimed = await op("POST", "", { taskId: "plate-1", tickets: [mug, lamp], size: film.length, sha256: sha256(film) });
+  check("the sender has no say in whose print it was: the record has it", claimed.status === 400 && /^tickets: /.test(claimed.body.error) && await db.printReplay.count() === 0, claimed.text);
   const unknown = await opened("plate-9", [mug], film);
   check("a print that none of them has on record is refused", unknown.status === 409 && /on record/.test(unknown.body.error), unknown.text);
-  const byHand = await probe({ CAMERA_URL: "http://127.0.0.1:9", CAMERA_STREAM: "printer", PRINTER_ADDRESS: "", PROBE_TICKET: String(mug) });
-  check("but not where there is no printer to put one there", byHand.answers.sent === true, byHand);
+  const byHand = await probe({ CAMERA_URL: "http://127.0.0.1:9", CAMERA_STREAM: "printer", PRINTER_ADDRESS: "", PROBE_TICKETS: JSON.stringify([[mug], null, [mug, 999_999], [mug, fresh]]) });
+  check("but not where there is no printer to put one there", (byHand.answers.sent as unknown[])[0] === true, byHand);
+  check("  there the sender has to say which: tickets that exist, and were not only asked for", (byHand.answers.sent as unknown[]).slice(1).join() === "400,404,409", byHand);
   await db.printReplay.deleteMany();
-  check("so is one of half a gigabyte and a byte", (await op("POST", "", { taskId: "plate-1", tickets: [mug], size: 512 * 1024 * 1024 + 1, sha256: "0".repeat(64) })).status === 413);
+  check("so is one of half a gigabyte and a byte", (await op("POST", "", { taskId: "plate-1", size: 512 * 1024 * 1024 + 1, sha256: "0".repeat(64) })).status === 413);
 
   const first = await opened("plate-1", [mug, lamp], film);
   check("otherwise there is an upload", first.status === 201 && first.body.replay === null && first.body.upload.received === 0 && first.body.upload.pieceBytes === 8 * 1024 * 1024, first.text);
@@ -506,7 +520,7 @@ async function main() {
     const r = await sendReplay("plate-1", [mug], Buffer.from(file));
     check(`${what} is refused, in words, and leaves the one before`, r.status === 422 && why.test(r.body.error) && (await videos()).length === 1 && await db.printReplay.count() === 1, r.text);
   }
-  const lied = await op("POST", "", { taskId: "plate-1", tickets: [mug], size: good.length, sha256: "a".repeat(64) });
+  const lied = await op("POST", "", { taskId: "plate-1", size: good.length, sha256: "a".repeat(64) });
   await op("PUT", `/${lied.body.upload.id}?offset=0`, good);
   check("so is another file than was named", (await op("POST", `/${lied.body.upload.id}`)).status === 422 && (await videos()).length === 1);
   check("refusals are on the trail", (await trail("replay.refused")).length >= 6);
@@ -608,10 +622,19 @@ async function main() {
   const solo = await ticket(chloeB, "Chloe’s clip", "Accepted");
   await job(solo, "plate-3", "failed");
   await sendReplay("plate-3", [solo], replayFile(5));
+  // Not the moment to clear out others: the camera may have been switched off, and its settings with it.
+  const { id: plate1, completedAt: arrived } = await db.printReplay.findUniqueOrThrow({ where: { id: better.body.replay.id } });
+  await db.printReplay.update({ where: { id: plate1 }, data: { completedAt: new Date(Date.now() - 91 * 86_400_000) } });
   const withdrawn = await chloeB.send("DELETE", `/api/stories/${solo}`);
-  check("a ticket withdrawn takes its own replay along, and nobody else’s", withdrawn.status < 300 && await db.printReplay.count() === 1 && (await videos()).length === 1, `${withdrawn.status} ${await db.printReplay.count()}`);
+  check("a ticket withdrawn takes its own replay along, and nobody else’s, not even one past its time", withdrawn.status < 300 && await db.printReplay.count() === 1 && (await videos()).length === 1, `${withdrawn.status} ${await db.printReplay.count()}`);
+  await db.printReplay.updateMany({ where: { id: plate1 }, data: { completedAt: arrived } });
+  await onPlate("plate-1", [mug, lamp]);
+  await db.printJobTicket.updateMany({ where: { storyId: lamp, job: { taskId: "plate-1" } }, data: { state: "failed", note: "Snapped" } });
+  const outcomes = await Promise.all([aylaB, brunoB, rubenB].map(async (b) => (await b.send("GET", "/api/replays")).body.replays.find((r: { id: string }) => r.id === plate1)?.outcome));
+  check("one piece failed: each is told how theirs ended, and who has both is told neither", outcomes[0] === "finished" && outcomes[1] === "failed" && outcomes[2] === null, outcomes);
   check("one can be taken away", (await op("DELETE", `/${better.body.replay.id}`)).status === 200 && await db.printReplay.count() === 0 && (await videos()).length === 0 && (await op("DELETE", `/${better.body.replay.id}`)).status === 404);
-  await db.printJob.update({ where: { taskId: "plate-0" }, data: { state: "finished", storyId: mug } });
+  await onPlate("plate-0", [mug]);
+  await db.printJobTicket.updateMany({ where: { job: { taskId: "plate-0" } }, data: { state: "finished" } });
 
   // ------------------------------------------------------------------
   await inABrowser({ aylaB, brunoB, chloeB, rubenB, mug, lamp, sendReplay });
@@ -623,6 +646,7 @@ async function main() {
   await db.printReplay.deleteMany();
   await rm(join(MODELS_ROOT, "replays"), { recursive: true, force: true }).catch(() => { /* The container's own, and a few kilobytes. */ });
   await db.story.deleteMany();
+  await db.printJob.deleteMany();
   await db.printerConfirmation.deleteMany();
   await db.user.deleteMany({ where: { id: kwame.id } });
   await camera("/_reset", {});

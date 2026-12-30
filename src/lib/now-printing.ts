@@ -65,7 +65,7 @@ export async function nowPrinting(actor: Actor) {
 /** The tickets that have this print on record, whichever way it was started. */
 export const onIt = (taskId: string): Prisma.StoryWhereInput => ({
   OR: [
-    { printJobs: { some: { taskId, state: { not: "replaced" } } } },
+    { printJobs: { some: { job: { taskId }, state: { not: "replaced" } } } },
     { printStarts: { some: { taskId, state: "printing" } } },
   ],
 });

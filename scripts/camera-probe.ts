@@ -35,10 +35,14 @@ async function main() {
     answers.onTicket = await status(() => replaysOf(admin, 1));
     answers.video = await status(() => replayVideo(admin, "x", new Request("http://localhost/")));
     answers.send = await status(() => openReplay(admin, {}));
-    // With a camera and no printer: a print that nothing put on record.
-    if (process.env.PROBE_TICKET) {
-      const sent = await status(() => openReplay(admin, { taskId: "by-hand", tickets: [Number(process.env.PROBE_TICKET)], size: 1, sha256: "0".repeat(64) }));
-      answers.sent = typeof sent === "number" ? sent : Boolean((sent as { upload?: unknown }).upload);
+    // With a camera and no printer: a print that nothing put on record. Lists of tickets, to be tried one by one.
+    if (process.env.PROBE_TICKETS) {
+      const sent = [];
+      for (const tickets of JSON.parse(process.env.PROBE_TICKETS) as Array<number[] | null>) {
+        const r = await status(() => openReplay(admin, { taskId: "by-hand", ...(tickets ? { tickets } : {}), size: 1, sha256: "0".repeat(64) }));
+        sent.push(typeof r === "number" ? r : Boolean((r as { upload?: unknown }).upload));
+      }
+      answers.sent = sent;
     }
     answers.policy = buildCsp("n", true, cameraConfigured());
     answers.documented = Object.keys((await buildOpenApiDocument()).paths).filter((path) => /camera|replay/.test(path));

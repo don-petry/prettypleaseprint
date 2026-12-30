@@ -547,8 +547,9 @@ missing, impossible, in another unit or in the future refuses the look. The same
 when the confirmation is about to be spent.
 
 **What a ticket's print is doing is the printer's to say.** `src/lib/print-job.ts`
-keeps one row for each print by the printer's task id, for one that was sent from
-elsewhere and for how any of them ended. It moves a ticket to Printing or to
+keeps one row for each print by the printer's task id (`printJob`), for one that was
+sent from elsewhere and for how any of them ended, and one for each request on its
+plate (`printJobTicket`), with that request's file, copies and result. It moves a ticket to Printing or to
 Delivery only after asking the printer about that task and that file. It reports a
 failed print as complete too, so Done takes a person's word that this one is not.
 
@@ -559,9 +560,17 @@ that writes how the print ended, with a `story.returned` row. A paused print has
 ended. The next start goes by the same rules as the first, and the confirmation this
 one used stays spent.
 
-**A task is on one ticket.** The task id is unique in the table. A record that the
-printer was never seen printing can be attached again, and moves: both tickets' rows
-are held meanwhile, so that it cannot count for the one as it goes to the other.
+**A plate begins as one and ends by the piece.** One empty plate, one file and one
+start are the same for everything on it, so `markPrinting` moves all its tickets in
+one transaction or none. After that each has its own state, because one piece can
+fail while the rest are good. `plateSize` is how many it was attached with: a
+withdrawn request takes its row along, and fewer rows than that before the start
+mean that the plate is out of date. A start from the site has one ticket.
+
+**A task is on record once.** The task id is unique in the table. A record that the
+printer was never seen printing can be attached again, and moves. The rows of all
+the tickets it concerns are held meanwhile, in the order of their numbers, so that
+it cannot count for the one as it goes to the other, and no two wait for each other.
 
 `npm run verify:printer` and `npm run verify:operator` drive it against
 `scripts/stubs/printer-stub.mjs`, which counts the commands it is given.
@@ -603,8 +612,11 @@ through it too.
 **A replay is seen by whoever may open one of its tickets.** That is `storyScope`, on a
 table that joins the two, and there is no second rule. The same scope picks the titles
 that are said beside it. One plate is one row and one file, by the printer's id for the
-print, however many tickets were on it. When a print's record is moved
-to another ticket, the first one loses the replay, and the sender sends it for the new one.
+print, however many tickets were on it. Those tickets are the ones on the print's record,
+and only without a printer the ones that the sender names. When the record is moved to
+another ticket, the first one loses the replay, and the new one has it once it is sent
+again. How a print ended is said by the viewer's own tickets, and left out where those
+differ.
 
 **The policy gets one directive, where there is a camera.** `media-src 'self' blob:` is
 for the live view: in Chrome a `MediaSource` can only be given to a `<video>` as an

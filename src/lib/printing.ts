@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { Prisma, type PrintStart, type PrintJob, type PrintStartState, type PrinterConfirmation, type SlicedFile } from "@prisma/client";
+import { Prisma, type PrintStart, type PrintJob, type PrintJobTicket, type PrintStartState, type PrinterConfirmation, type SlicedFile } from "@prisma/client";
 
 import { auditRow, record } from "@/lib/audit";
 import { notify } from "@/lib/authz";
@@ -749,6 +749,33 @@ async function command(job: Job): Promise<void> {
   }
 }
 
+/**
+ * Holds the rows of these tickets, and of those that share a plate with them or
+ * are on the print named, until the transaction ends. In the order of their
+ * numbers, so that two of these never wait for each other. Gives back which.
+ */
+export async function holdPlates(tx: Prisma.TransactionClient, storyIds: number[], taskId: string): Promise<number[]> {
+  const rows = await tx.$queryRaw<Array<{ id: number }>>`
+    SELECT "id" FROM "story" WHERE "id" = ANY(${storyIds}) OR "id" IN (
+      SELECT "t"."storyId" FROM "printJobTicket" "t" JOIN "printJob" "j" ON "j"."id" = "t"."jobId"
+      WHERE "j"."taskId" = ${taskId} OR "j"."id" IN (
+        SELECT "jobId" FROM "printJobTicket" WHERE "state" = 'attached' AND "storyId" = ANY(${storyIds})))
+    ORDER BY "id" FOR UPDATE`;
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Prints that these tickets were attached to and that were never seen printing
+ * lose their place. The whole plate does, because what is left of it is not
+ * what was sliced. Gives back every ticket that was on one.
+ */
+export async function replaceAttached(tx: Prisma.TransactionClient, storyIds: number[]): Promise<number[]> {
+  const where = { state: "attached", job: { tickets: { some: { storyId: { in: storyIds }, state: "attached" } } } } satisfies Prisma.PrintJobTicketWhereInput;
+  const on = await tx.printJobTicket.findMany({ where, select: { storyId: true } });
+  await tx.printJobTicket.updateMany({ where, data: { state: "replaced", endedAt: new Date() } });
+  return on.map((row) => row.storyId);
+}
+
 export async function isAdmin(tx: Prisma.TransactionClient, id: string): Promise<boolean> {
   const user = await tx.user.findUnique({ where: { id }, select: { role: true, banned: true } });
   return user?.role === "admin" && !user.banned;
@@ -766,16 +793,17 @@ const isPrinting = ({ machine, print }: Status, before: Mark, name: string) =>
 async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promise<void> {
   const { start } = job;
   const moved = await db.$transaction(async (tx) => {
+    await holdPlates(tx, [start.storyId], taskId);
     const { count } = await tx.printStart.updateMany({
       where: { id: start.id, state: { in: ["commanding", "unknown"] } },
       data: { state: "printing", taskId, reason: null, endedAt: new Date() },
     });
     if (count === 0) return null;
     // This print is the start's. A record of it that was attached by mistake, to
-    // whichever ticket, would keep how it ended from being written.
-    await tx.printJob.deleteMany({ where: { taskId, state: { in: ["attached", "replaced"] } } });
+    // whichever tickets, would keep how it ended from being written.
+    await tx.printJob.deleteMany({ where: { taskId, printingAt: null } });
     // One that was attached from elsewhere and never seen has lost its place.
-    await tx.printJob.updateMany({ where: { storyId: start.storyId, state: "attached" }, data: { state: "replaced", endedAt: new Date() } });
+    await replaceAttached(tx, [start.storyId]);
     const accepted = { id: start.storyId, status: "Accepted" } as const;
     const story = await tx.story.findFirst({ where: accepted, select: { title: true, uploaderId: true } });
     const { count: moves } = await tx.story.updateMany({ where: accepted, data: { status: "Printing" } });
@@ -913,21 +941,35 @@ export const startAnswer = async ({ id }: PrintStart) => startResource(
   await db.printStart.findUniqueOrThrow({ where: { id }, include: { slicedFile: { select: { fileSize: true } } } }),
 );
 
-export const jobResource = (job: PrintJob) => ({
-  state: job.state,
+type PlateJob = PrintJob & { tickets: PrintJobTicket[] };
+/** One ticket's part in a print, with the print and everything on its plate. */
+export type JobLine = PrintJobTicket & { job: PlateJob };
+export const WITH_PLATE = { job: { include: { tickets: true } } } as const;
+
+/** One print, and how each request on it stands. */
+export const plateResource = (job: PlateJob) => ({
   filename: job.filename,
   taskId: job.taskId,
-  modelSha256: job.modelSha256,
   sha256: job.sha256,
   about: job.about as JobAbout,
   by: job.byName,
   /** The layer the printer said it had reached when it was done. */
   lastLayer: job.lastLayer,
-  /** What somebody said about a print that failed or was cancelled. */
-  note: job.note,
   at: job.createdAt.toISOString(),
   printingAt: job.printingAt?.toISOString() ?? null,
-  endedAt: job.endedAt?.toISOString() ?? null,
+  plate: [...job.tickets].sort((a, b) => a.storyId - b.storyId).map((line) => ({
+    request: line.storyId, ref: storyRef(line.storyId), modelSha256: line.modelSha256, copies: line.copies, state: line.state, note: line.note,
+  })),
+});
+
+/** The same, as one of its tickets has it. */
+export const jobResource = (line: JobLine) => ({
+  ...plateResource(line.job),
+  state: line.state,
+  modelSha256: line.modelSha256,
+  /** What somebody said about a print that failed or was cancelled. */
+  note: line.note,
+  endedAt: line.endedAt?.toISOString() ?? null,
 });
 
 /** How things stand, for the ticket. From the database alone: a page does not wait for a printer. */
@@ -937,7 +979,7 @@ export async function printState(actor: Actor, storyId: number) {
   await settleStale();
   const [start, job, elsewhere, confirmation] = await Promise.all([
     db.printStart.findFirst({ where: { storyId }, orderBy: { createdAt: "desc" }, include: { slicedFile: { select: { fileSize: true } } } }),
-    db.printJob.findFirst({ where: { storyId, state: { not: "replaced" } }, orderBy: { createdAt: "desc" } }),
+    db.printJobTicket.findFirst({ where: { storyId, state: { not: "replaced" } }, orderBy: { job: { createdAt: "desc" } }, include: WITH_PLATE }),
     db.printStart.findFirst({ where: { storyId: { not: storyId }, state: { in: [...START_UNDER_WAY] } }, select: { storyId: true } }),
     latestConfirmation(),
   ]);

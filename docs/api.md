@@ -306,7 +306,8 @@ inside.
 | `POST` | `/api/operator/printer/ready` | An admin looked at the printer: `{ "plateEmpty": true, "resinReady": true, "tankReady": true, "confirmedAt": "…" }`. All four, and it starts nothing. |
 | `POST` | `…/{id}/print` | Start that file: `{ "sha256": "…", "requestId": "…" }`. `202`, or `409` with why not. `GET` says how it goes; `start.taskId` is the printer's id for the print. |
 | `POST` | `…/{id}/job` | A print that was sent from outside the site: `filename` on the printer, `modelSha256`, `sha256`, `taskId`, `layers`, `exposureS`, and optionally `layerHeightMm`, `bottomExposureS`, `bottomLayers`, `printSeconds`, `volumeMl`. A record; the ticket does not move. |
-| `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it. `{ job, moved }`. |
+| `POST` | `/api/operator/prints` | The same for a plate that holds [several requests](#several-requests-on-one-plate). `{ print }`. |
+| `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it, and with it everything else on its plate. `{ job, moved }`. |
 | `POST` | `…/{id}/job/finished` | `{ "taskId": "…" }`. `Printing` to `Delivery`, if the printer completed it. For a print started here too. `{ job, moved }`. |
 | `POST` | `…/{id}/job/done` | An admin saw the print and it came out right: `{ "taskId": "…", "cameOutRight": true }`. `Delivery` to `Done`. `{ job, moved }`. |
 | `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. Also after `job/finished`. `Printing` or `Delivery` back to `Accepted`. `{ job, moved }`. |
@@ -373,6 +374,35 @@ say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
 - **A field that is not in the table is `400`**, and so is one left out. Every
   refusal by a rule is on the audit log.
 
+#### Several requests on one plate
+
+Send the same fields as for `…/{id}/job`, with a `plate` in place of `modelSha256`:
+every request that has a piece on it, its model's digest, and how many copies.
+
+```bash
+say printer/ready '{"plateEmpty":true,"resinReady":true,"tankReady":true,"confirmedAt":"2026-01-31T09:30:00-06:00"}'
+# Send the file and start it. Once the printer has begun, under its own id for the print:
+say prints "{\"taskId\":\"$task\",\"filename\":\"plate.goo\",\"sha256\":\"$SHA\",\"layers\":1200,\"exposureS\":2.5,\"plate\":[
+  {\"request\":4,\"modelSha256\":\"$MODEL_4\",\"copies\":1},{\"request\":7,\"modelSha256\":\"$MODEL_7\",\"copies\":2}]}"
+say requests/4/job/printing "{\"taskId\":\"$task\"}"    # 4 and 7, both
+say requests/7/job/ended "{\"taskId\":\"$task\",\"outcome\":\"failed\",\"reason\":\"Came off the plate\"}"
+say requests/4/job/finished "{\"taskId\":\"$task\"}"
+say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
+```
+
+- **They begin together.** `job/printing` for any one of them moves every one, on
+  one look at the plate, or none. Attaching is all or none as well. A refusal says
+  which ticket it is about, and is on the audit log for each.
+- **They end one by one.** `job/finished`, `job/done` and `job/ended` are about the
+  ticket in the path. `job.plate` in every answer has how the others stand.
+- **A plate goes out of date.** When one of its requests has another file, or was
+  withdrawn, declined or flagged, none of them moves. When one was attached to
+  another print, the whole plate lost its place. Attach the print again with those
+  that are left.
+- **A ticket is on a plate once**, with all its copies. The copies are kept as they
+  were given, and are not held against the quantity that was asked for.
+- The site's own **Start print** is for one ticket.
+
 ### Sending a replay
 
 A short video of a whole print, for the tickets that were on the plate. Where there is
@@ -380,7 +410,7 @@ a `CAMERA_URL`; without one it is `404`.
 
 | | | |
 | --- | --- | --- |
-| `POST` | `/api/operator/replays` | `{ "taskId": "…", "tickets": [4, 7], "size": 18941641, "sha256": "…" }`. `201` with `upload: { id, received, pieceBytes }`, or `200` when that file is here already. |
+| `POST` | `/api/operator/replays` | `{ "taskId": "…", "size": 18941641, "sha256": "…" }`. `201` with `upload: { id, received, pieceBytes }`, or `200` when that file is here already. |
 | `PUT` | `/api/operator/replays/{id}?offset=0` | The next piece, `pieceBytes` at most. `409` has `received`: go on from there. |
 | `POST` | `/api/operator/replays/{id}` | That was all. The file is checked, and can be watched. |
 | `DELETE` | `/api/operator/replays/{id}` | Take it away, finished or not. |
@@ -388,7 +418,7 @@ a `CAMERA_URL`; without one it is `404`.
 ```bash
 size=$(wc -c < replay.mp4); sum=$(sha256sum replay.mp4 | cut -d' ' -f1)
 open=$(op replays -H 'content-type: application/json' \
-  -d "{\"taskId\":\"$task\",\"tickets\":[4,7],\"size\":$((size)),\"sha256\":\"$sum\"}")
+  -d "{\"taskId\":\"$task\",\"size\":$((size)),\"sha256\":\"$sum\"}")
 id=$(jq -r '.upload.id // empty' <<<"$open"); step=$(jq -r '.upload.pieceBytes // 0' <<<"$open")
 if [ -n "$id" ]; then
   for ((at = $(jq .upload.received <<<"$open"); at < size; at += step)); do
@@ -399,12 +429,14 @@ if [ -n "$id" ]; then
 fi
 ```
 
-- **`tickets` decides who may watch.** Name every ticket on the plate, each time:
-  whoever may open one of them can see the replay. Send the same file again with other
-  tickets to correct it. A replay whose last ticket is gone is removed.
-- **The print has to be on record first**, on one of them: started from the site, or
-  attached with `…/job`. Where the site has no `PRINTER_ADDRESS` there are no such
-  records, and `taskId` is any name of yours for the print. A ticket that is still `Requested`, or was declined, is refused.
+- **The record of the print decides who may watch**: whoever may open one of the
+  tickets on its plate. After the record was corrected, send the same file again and
+  the replay goes by the new one. A replay whose last ticket is gone is removed.
+- **The print has to be on record first**: started from the site, or
+  attached with `prints` or `…/job`.
+- **Without a `PRINTER_ADDRESS`** there are no such records. Then `taskId` is any name
+  of yours for the print, and `"tickets": [4, 7]` has to name every ticket on the plate.
+  One that is still `Requested`, or was declined, is refused. Elsewhere `tickets` is `400`.
 - **One print has one replay.** Another file for the same `taskId` takes the place of
   the one before, once it is whole.
 - It has to be an MP4 with one H.264 picture track, no sound and a length. Anything
