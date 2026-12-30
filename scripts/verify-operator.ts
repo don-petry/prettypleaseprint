@@ -878,6 +878,12 @@ async function main() {
   const hung = await outside();
   await job(hers.id, { ...slice, modelSha256: hers.model, taskId: hung });
   await seen(hers.id, hung);
+  for (const [what, mute, state] of [["the details of its prints", 321, {}], ["the list of its prints", 320, {}], ["that list, with the print paused", 320, { printStatus: 6 }]] as const) {
+    await set({ mute: [mute], ...state });
+    const unsure = await ended(hers.id, hung, "failed", "It looks wrong");
+    check(`a printer that keeps back ${what} can still say that it is not over`, unsure.status === 409 && (await statusOf(hers.id)) === "Printing", unsure.text);
+  }
+  await set({ mute: [], printStatus: 3 });
   await printer("/_end", { printStatus: 8, taskStatus: 3, layer: 2 });
   await outside("else.goo");
   await set({ printStatus: 6 });

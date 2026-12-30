@@ -9,6 +9,7 @@ import {
   Refusal, cancelIfPrinted, confirmationProblem, converse, isAdmin, isTaken, jobResource, latestConfirmation, live, lookProblem,
   markOfConfirmation, read, refused, type JobAbout, type Mark, type Reading,
 } from "@/lib/printing";
+import type { Status } from "@/lib/sdcp";
 import { START_UNDER_WAY, assertPrintReturn, assertTransition, signature, storyRef, type Actor } from "@/lib/scope";
 import { baseName, type Task } from "@/lib/sdcp";
 import type { SlicedAbout } from "@/lib/goo";
@@ -486,7 +487,7 @@ function assertOpen({ job }: Print): void {
  * not: prints are paused to photograph the plate, and go on afterwards. One that
  * is stopping, or that the printer has halted with an error, will not.
  */
-function stillOn({ status: { machine, print } }: Reading, taskId: string): string | null {
+function stillOn({ machine, print }: Status, taskId: string): string | null {
   if (print.taskId !== taskId) return null;
   if (print.status === 5 || print.status === 6) return "The printer has it paused, and it may go on. Stop it at the printer first.";
   if (machine.includes(1) && print.error === 0 && ![7, 8, 9].includes(print.status)) {
@@ -515,11 +516,15 @@ export async function notePrintEnded(actor: Actor, storyId: number, body: unknow
     assertCanFail(storyId, status, print);
 
     // Asked only so that one which is not over is not written off. A printer
-    // that is off does not stand in the way of saying so.
-    const on = await ask(taskId).then(
-      async ({ reading }) => {
-        await cancelIfPrinted(reading);
-        return stillOn(reading, taskId);
+    // that is off does not stand in the way of saying so. Its state comes first
+    // and counts by itself: one that keeps the rest back is not off.
+    const on = await converse(async (session) => {
+      const status = await session.status();
+      return { status, reading: await read(session).catch(() => null) };
+    }).then(
+      async ({ status, reading }) => {
+        if (reading) await cancelIfPrinted(reading);
+        return stillOn(status, taskId) ?? (reading && stillOn(reading.status, taskId));
       },
       (error) => {
         if (error instanceof Refusal) return null;
