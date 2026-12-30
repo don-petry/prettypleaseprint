@@ -1199,8 +1199,8 @@ the only way back there is. The next start needs a new "plate clear", and a new
 sliced file if the old one has been removed since. A print that is only paused has
 not failed yet, and the app says so: stop it at the printer first.
 
-To revoke the token, change or remove it and restart. The migration only adds a
-table and two columns, so the previous image runs on top of it.
+To revoke the token, change or remove it and restart. The migration only adds two
+tables, a type and two columns, so the previous image runs on top of it.
 
 ### Watching the printer
 

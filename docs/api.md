@@ -329,17 +329,21 @@ say requests/4/job/finished "{\"taskId\":\"$task\"}"   # once the printer has
 say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
 ```
 
-- **Asking twice is safe.** Under a `requestId` it has seen, the answer is that
-  start, however it ended: `202` while it is under way and `200` after. To try
-  again after a failure, take a new one. The others find what they did the first
-  time and change nothing.
+- **Asking twice is safe, but for `printer/ready`.** Under a `requestId` it has
+  seen, the answer is that start, however it ended: `202` while it is under way and
+  `200` after. To try again after a failure, take a new one. The others find what
+  they did the first time and change nothing. `printer/ready` is a new look each
+  time: it takes the place of the confirmation before it, with half an hour from
+  its own `confirmedAt`. Once a start or a `job/printing` has used one, a look from
+  before that is `409`.
 - **`confirmedAt` is when they looked**, with a time zone. Refused when it is more
   than five minutes ago, so that a script cannot live on one look. The half hour
   counts from it. It is refused too when the printer began any print after it, or
   in the two minutes before, also one started at its own screen and stopped again.
-  The printer is asked when, by its own clock. If it does not say clearly, the
-  look does not count, and an admin has to confirm on the ticket's page. All of
-  that is asked again when the confirmation is used.
+  The printer is asked when, by its own clock, about every print it lists that was
+  not there at an earlier look. If it does not say clearly, or lists more than 400
+  of those, the look does not count, and an admin has to confirm on the ticket's
+  page. All of that is asked again when the confirmation is used.
 - **A print from outside needs a look as well.** Confirm the plate before sending
   the file. Once the printer has begun it, attach the record under its task id and
   ask for `job/printing`, within the half hour and **before anything else that has
