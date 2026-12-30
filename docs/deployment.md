@@ -1241,6 +1241,9 @@ go2rtc 1.9.14.
   watching. A camera at 2 Mbit/s with three people watching takes 6 Mbit/s of upload.
   Behind Cloudflare, read [its terms on video](#cloudflare-and-video) first.
 
+There is one entry in the menu, **Live**, and that page leads to the replays. Somebody
+who may not watch live has **Replays** there instead.
+
 Next to the picture is what is printing, if `PRINTER_ADDRESS` is set, and with a link
 for those who may open that ticket. For everybody else it says that something is.
 

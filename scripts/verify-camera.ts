@@ -245,6 +245,7 @@ async function main() {
   await db.$executeRawUnsafe('DELETE FROM "rateLimit"');
   await db.auditEvent.deleteMany();
   await db.printReplay.deleteMany();
+  await rm(join(MODELS_ROOT, "replays"), { recursive: true, force: true });
   await db.story.deleteMany();
   await db.printerConfirmation.deleteMany();
   await db.session.deleteMany();
@@ -393,13 +394,15 @@ async function main() {
   check("when it becomes the admins’ alone, a member’s view ends as well", (await untilOver(chloeW, 13_000)) !== null && sees[2]!.over === null);
   const shut = await Promise.all([aylaB.send("POST", "/api/camera/views"), aylaB.send("GET", "/watch"), aylaB.page("/replays"), rubenB.page("/replays")]);
   check("then a member is refused, has no such page and is shown no way to it",
-        shut[0]!.status === 403 && shut[1]!.status === 404 && shut[2]!.status === 200 && !shut[2]!.text.includes('href="/watch"') && shut[3]!.text.includes('href="/watch"'), shut.map((r) => r.status));
+        shut[0]!.status === 403 && shut[1]!.status === 404 && shut[2]!.status === 200 && !shut[2]!.text.includes('href="/watch"') && /<nav.*href="\/replays".*<\/nav>/.test(shut[2]!.text) && shut[3]!.text.includes('href="/watch"'), shut.map((r) => r.status));
   await db.instanceSettings.update({ where: { id: "instance" }, data: { cameraAdminsOnly: null } });
   sees[2]!.hangUp();
   await until(0, 2_000);
 
   // ------------------------------------------------------------------
   section("the owner’s setting");
+  const menu = /<nav.*<\/nav>/.exec((await chloeB.page("/library")).text)?.[0] ?? "";
+  check("the menu has one entry for all of it", menu.includes('href="/watch"') && !menu.includes('href="/replays"'), menu);
   const settingsPage = await rubenB.page("/admin/settings");
   check("is on the settings page, not ticked", /data-setting="cameraAdminsOnly"/.test(settingsPage.text) && !/name="cameraAdminsOnly"[^>]*checked/.test(settingsPage.text));
 
@@ -641,7 +644,7 @@ async function inABrowser({ aylaB, brunoB, chloeB, rubenB, mug, lamp, sendReplay
     check("hidden behind another tab, the camera is let go", await until(0, 3_000) !== null, await seen());
     await front(page, false);
     check("and in front again it goes on", await state(page, "live") && await until(1, 3_000) !== null);
-    await page.click('nav a[href="/replays"]');
+    await page.click('a[href="/replays"]');
     check("leaving for another page lets it go", await until(0, 5_000) !== null, await seen());
     await page.click('nav a[href="/watch"]');
     check("coming back by a link works too", await state(page, "live"));

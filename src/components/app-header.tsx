@@ -60,15 +60,15 @@ const NAV: Record<Actor["role"], Array<{ key: NavKey; href: string }>> = {
  */
 type NavKey = keyof typeof en.header.nav;
 
-/** The camera and its replays, after the library: only where there is one, and the live view only for who may watch. */
+/**
+ * The camera, after the library, where there is one. It is one place, and leads
+ * to the replays: the menu stays on top of the page, and a second one makes it a
+ * row taller on a small phone. Somebody who may not watch live goes to them directly.
+ */
 async function navFor(user: Actor): Promise<Array<{ key: NavKey; href: string }>> {
   if (!cameraConfigured()) return NAV[user.role];
   const at = NAV[user.role].findIndex((item) => item.key === "library") + 1;
-  const camera = [
-    ...(await mayWatch(user) ? [{ key: "watch" as const, href: "/watch" }] : []),
-    { key: "replays" as const, href: "/replays" },
-  ];
-  return NAV[user.role].toSpliced(at, 0, ...camera);
+  return NAV[user.role].toSpliced(at, 0, await mayWatch(user) ? { key: "watch", href: "/watch" } : { key: "replays", href: "/replays" });
 }
 
 export async function AppHeader({
@@ -144,7 +144,7 @@ export async function AppHeader({
 
             <nav className="mt-[11px] flex flex-wrap items-center gap-[6px]">
               {nav.map((item) => {
-                const current = item.href === active;
+                const current = item.href === active || (item.href === "/watch" && active === "/replays");
                 return (
                   <Link
                     key={item.href}
