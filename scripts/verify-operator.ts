@@ -414,6 +414,27 @@ async function main() {
   await set({ history: [...many].reverse() });
   const atTheFront = await ready(looked(4 * MIN));
   check("among many, whichever end of the list it is at", [atTheEnd, atTheFront].every((r) => r.status === 409 && SINCE.test(r.body.error)), `${atTheEnd.text} ${atTheFront.text}`);
+  const [recent, ...olds] = [...many].reverse();
+  const middle = [...olds.slice(0, 30), recent!, ...olds.slice(30)];
+  await set({ history: middle });
+  const inTheMiddle = await ready(looked(4 * MIN));
+  check("and in the middle of it", inTheMiddle.status === 409 && SINCE.test(inTheMiddle.body.error) && (await db.printerConfirmation.count()) === 0, inTheMiddle.text);
+  const { tasks: dated } = (await printer("/_seen")).state as { tasks: Record<string, object> };
+  await set({ tasks: { ...dated, [recent!]: { ...dated[recent!], began: undefined } } });
+  const undated = await ready(looked(4 * MIN));
+  check("one in the middle that has no time: refused", undated.status === 409 && UNSURE.test(undated.body.error), undated.text);
+  await set({ tasks: { ...dated, [recent!]: { ...dated[recent!], began: Math.floor(Date.now() / 1000) - 7_200 } } });
+  const allOld = await ready(looked(4 * MIN));
+  check("when all of them are from before, a long list is no reason", allOld.status === 201, allOld.text);
+  await set({ tasks: dated });
+  const lateMiddle = await start(box.id, file);
+  check("asked again at the start, one in the middle stops that too",
+        lateMiddle.status === 409 && SINCE.test(lateMiddle.body.error) && (await starts()) === 0 && (await live()) === 0, lateMiddle.text);
+  await fresh();
+  const endless = Array.from({ length: 401 }, (_, i) => `old-${i}`);
+  await set({ history: endless, taskId: endless[0], tasks: Object.fromEntries(endless.map((id) => [id, { ...kept, began: Math.floor(Date.now() / 1000) - 7_200 }])) });
+  const tooMany = await ready(looked(4 * MIN));
+  check("a list too long to ask about all of it: refused", tooMany.status === 409 && UNSURE.test(tooMany.body.error), tooMany.text);
 
   await lookAfter({ beganAgo: 3_600, after: { clock: null } });
   const byHandNow = await ruben.send("POST", "/api/printer/ready", { plateEmpty: true, resinReady: true, tankReady: true });

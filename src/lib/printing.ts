@@ -208,8 +208,12 @@ const TOLD_MS = 5 * 60_000;
  * another look.
  */
 const TOO_CLOSE_S = 120;
-/** From each end of a longer list. Which end is the newest is not in the text. */
-const ASKED_ABOUT = 20;
+/**
+ * A long list is asked about in parts. All of it, because which end is the newest
+ * is not in the text. One longer than the most is not asked about, and refused.
+ */
+const ASKED_AT_ONCE = 40;
+const MOST_ASKED = 400;
 
 /**
  * Whether the printer began a print after somebody looked at it, when their look
@@ -236,12 +240,16 @@ async function printedAfter(session: PrinterSession, reading: Reading, looked: D
   const ids = [...new Set([...reading.history, reading.status.print.taskId])]
     .filter((id) => id !== "" && id !== but && id !== known?.taskId && !known?.history.includes(id));
   if (ids.length === 0) return null;
-  const asked = ids.length > 2 * ASKED_ABOUT ? [...ids.slice(0, ASKED_ABOUT), ...ids.slice(-ASKED_ABOUT)] : ids;
-  const tasks = await session.tasks(asked);
+  if (ids.length > MOST_ASKED) return UNDATED;
+  const began: (number | null)[] = [];
+  for (let i = 0; i < ids.length; i += ASKED_AT_ONCE) {
+    const asked = ids.slice(i, i + ASKED_AT_ONCE);
+    const tasks = await session.tasks(asked);
+    began.push(...asked.map((id) => tasks.get(id)?.began ?? null));
+  }
   const { clock } = session;
   if (!clock) return UNDATED;
   const then = looked.getTime() / 1000 - clock.ours + clock.theirs;
-  const began = asked.map((id) => tasks.get(id)?.began ?? null);
   if (began.some((at) => at !== null && at <= clock.theirs + 5 && at > then - TOO_CLOSE_S)) return STARTED_SINCE;
   return began.some((at) => at === null || at > clock.theirs + 5) ? UNDATED : null;
 }
