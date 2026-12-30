@@ -980,6 +980,33 @@ async function main() {
         (await db.printJob.findUniqueOrThrow({ where: { taskId: "sent-elsewhere" } })).state === "replaced", JSON.stringify(now));
 
   // ------------------------------------------------------------------
+  section("a print started here, and attached to another ticket by mistake");
+  const astray = await ticket("Hook");
+  await fresh();
+  await db.story.update({ where: { id: both.id }, data: { status: "Accepted" } });
+  await ready();
+  await set({ onStart: "lost" });
+  const unheard = randomUUID();
+  await start(both.id, pin, unheard);
+  for (let i = 0; i < 100 && (await db.printStart.findUniqueOrThrow({ where: { requestId: unheard } })).state !== "unknown"; i++) await pause(200);
+  // The answer is lost at once, and it begins a moment later.
+  let theirs = "";
+  for (let i = 0; i < 50 && !theirs; i++) { await pause(100); theirs = (await printer("/_seen")).state.taskId as string; }
+  const mistaken = await job(astray.id, { ...slice, modelSha256: astray.model, taskId: theirs });
+  await pause(1_000);
+  const cleared = await until(both.id, ["printing", "failed"], 25_000);
+  check("while the start is open it can be", mistaken.status === 201, mistaken.text);
+  check("  once the start knows its print, the mistaken record is gone", cleared.body.start.taskId === theirs && (await of(theirs)).length === 0, JSON.stringify(await of(theirs)));
+  // As if it had been written at that very moment.
+  if ((await of(theirs)).length === 0) await db.printJob.create({ data: {
+    storyId: astray.id, taskId: theirs, filename: "x.goo", modelSha256: astray.model, sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x",
+  } });
+  await printer("/_end", { printStatus: 8, taskStatus: 3, layer: 2 });
+  const settled = await ended(both.id, theirs, "failed", "Came off the plate");
+  check("  and one that is there all the same does not stand in the way of how it ended", settled.body?.moved?.to === "Accepted" &&
+        (await of(theirs)).map((j) => `${j.storyId} ${j.state}`).join() === `${both.id} failed` && (await statusOf(astray.id)) === "Accepted", settled.text);
+
+  // ------------------------------------------------------------------
   section("the database, by itself");
   const code = (p: Promise<unknown>) => p.then(() => "went through", (e: { code?: string; message: string }) => e.code ?? (/printJob_printing_has_confirmation/.test(e.message) ? "check" : e.message));
   const bare = { storyId: other.id, filename: "x.goo", modelSha256: other.model, sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x" };

@@ -771,6 +771,9 @@ async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promi
       data: { state: "printing", taskId, reason: null, endedAt: new Date() },
     });
     if (count === 0) return null;
+    // This print is the start's. A record of it that was attached by mistake, to
+    // whichever ticket, would keep how it ended from being written.
+    await tx.printJob.deleteMany({ where: { taskId, state: { in: ["attached", "replaced"] } } });
     // One that was attached from elsewhere and never seen has lost its place.
     await tx.printJob.updateMany({ where: { storyId: start.storyId, state: "attached" }, data: { state: "replaced", endedAt: new Date() } });
     const accepted = { id: start.storyId, status: "Accepted" } as const;

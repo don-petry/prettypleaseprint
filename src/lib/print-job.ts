@@ -350,6 +350,8 @@ async function endPrint(
   if (job) return tx.printJob.update({ where: { id: job.id }, data: ended });
   const { slicedFile: { modelSha256, sha256, about }, ...from } = start!;
   const { layers, layerHeightMm, exposureS, bottomExposureS, bottomLayers, printSeconds, volumeMl } = about as SlicedAbout;
+  // One attached by mistake at the very moment that the start got its print.
+  await tx.printJob.deleteMany({ where: { taskId: from.taskId!, state: { in: ["attached", "replaced"] } } });
   return tx.printJob.create({ data: {
     storyId: from.storyId, taskId: from.taskId!, filename, modelSha256, sha256: sha256!,
     about: { layers, layerHeightMm, exposureS, bottomExposureS, bottomLayers, printSeconds, volumeMl },
