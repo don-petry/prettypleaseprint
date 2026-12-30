@@ -55,8 +55,20 @@ export {
  * React's per-request cache, not a copy kept between requests, so a session
  * revoked or a ban applied is in effect from the next request.
  */
-export const currentUser = cache(async (): Promise<Actor | null> => {
-  const session = await auth.api.getSession({ headers: await headers() });
+export const currentUser = cache(async (): Promise<Actor | null> => actorOf(await headers()));
+
+/**
+ * The same again for an answer that takes minutes to give (src/lib/relay.ts):
+ * whether whoever it goes to is still somebody. Asked anew each time, by the
+ * headers they came with. It does not push the session's end out, since an
+ * answer that is under way can no longer send the cookie that goes with that.
+ * Also for what an open page asks by itself (`byItself` in src/lib/api.ts), so
+ * that nobody stays signed in by leaving it open.
+ */
+export const stillActor = (from: Headers) => actorOf(from, { disableRefresh: true });
+
+async function actorOf(from: Headers, query?: { disableRefresh: boolean }): Promise<Actor | null> {
+  const session = await auth.api.getSession({ headers: from, query });
   if (!session?.user) return null;
 
   const u = session.user as typeof session.user & {
@@ -74,7 +86,7 @@ export const currentUser = cache(async (): Promise<Actor | null> => {
     initials: u.initials ?? "??",
     role: u.role === "admin" ? "admin" : "client",
   };
-});
+}
 
 /**
  * Gate for any page or action that needs an account. Sends people to sign-in

@@ -7,7 +7,7 @@ import { notify } from "@/lib/authz";
 import { db } from "@/lib/db";
 import {
   Refusal, WITH_PLATE, cancelIfPrinted, confirmationProblem, converse, holdPlates, isAdmin, isTaken, jobResource, latestConfirmation, live,
-  lookProblem, markOfConfirmation, plateResource, read, refused, replaceAttached, type JobAbout, type JobLine, type Mark, type Reading,
+  dropRecord, lookProblem, markOfConfirmation, plateResource, read, refused, replaceAttached, type JobAbout, type JobLine, type Mark, type Reading,
 } from "@/lib/printing";
 import type { Status } from "@/lib/sdcp";
 import { START_UNDER_WAY, assertPrintReturn, assertTransition, signature, storyRef, type Actor } from "@/lib/scope";
@@ -183,8 +183,7 @@ async function letGo(tx: Prisma.TransactionClient, job: PrintJob & { tickets: Pr
       throw new Refusal(`That task is attached to ${storyRef(storyId)}, which is ${status.toLowerCase()}, perhaps with this print.`);
     }
   }
-  await tx.printJob.delete({ where: { id: job.id } });
-  return elsewhere.map((line) => line.storyId);
+  return dropRecord(tx, job.taskId, to);
 }
 
 /** Whether two records say the same of a print. One that was not given is a difference too. */
@@ -454,7 +453,7 @@ async function endPrint(
   const { slicedFile: { modelSha256, sha256, about }, ...from } = start!;
   const { layers, layerHeightMm, exposureS, bottomExposureS, bottomLayers, printSeconds, volumeMl } = about as SlicedAbout;
   // One attached by mistake at the very moment that the start got its print.
-  await tx.printJob.deleteMany({ where: { taskId: from.taskId!, printingAt: null } });
+  await dropRecord(tx, from.taskId!, [from.storyId]);
   const job = await tx.printJob.create({ data: {
     taskId: from.taskId!, filename, sha256: sha256!,
     about: { layers, layerHeightMm, exposureS, bottomExposureS, bottomLayers, printSeconds, volumeMl },

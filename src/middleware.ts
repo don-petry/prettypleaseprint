@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { cameraConfigured } from "@/lib/camera-source";
 import { buildCsp, newNonce } from "@/lib/csp";
 import { SESSION_COOKIE_NAMES, SESSION_IDLE_SECONDS } from "@/lib/auth-rules";
 
@@ -36,7 +37,7 @@ export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   const nonce = newNonce();
-  const csp = buildCsp(nonce, isProd);
+  const csp = buildCsp(nonce, isProd, cameraConfigured());
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);

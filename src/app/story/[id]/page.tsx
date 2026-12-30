@@ -23,6 +23,7 @@ import { FitWarning } from "@/components/fit-warning";
 import { MeshNote } from "@/components/mesh-note";
 import { PrintPanel } from "@/components/print-panel";
 import { ResinEstimate } from "@/components/resin-estimate";
+import { TicketReplays } from "@/components/ticket-replays";
 import { DownloadModel } from "@/components/download-model";
 import { Toast } from "@/components/toast";
 import { ColorSwatch } from "@/components/color-swatch";
@@ -340,6 +341,8 @@ export default async function StoryPage({
                 </ol>
               )}
             </section>
+
+            <TicketReplays user={user} story={story} />
 
             {/*
               The printer owner's controls. Rendered only for the admin, and

@@ -99,7 +99,7 @@ const starts = async () => (await printer("/_seen")).starts.length as number;
 async function probe(env: Record<string, string>) {
   const { stdout } = await promisify(execFile)(
     "node_modules/.bin/tsx", ["--import", "./scripts/_server-only.mjs", "scripts/operator-probe.ts"],
-    { encoding: "utf8", env: { ...process.env, REQUEST_TOKEN, PRINTER_ADDRESS: "127.0.0.1", ...env } as NodeJS.ProcessEnv },
+    { encoding: "utf8", env: { ...process.env, REQUEST_TOKEN, PRINTER_ADDRESS: "127.0.0.1", CAMERA_URL: "http://127.0.0.1:9", CAMERA_STREAM: "printer", ...env } as NodeJS.ProcessEnv },
   );
   return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? "null") as
     { refused: string | null; answers: Record<string, number>; said: Record<string, string>; documented: string[] };
@@ -190,7 +190,7 @@ async function main() {
   section("off unless it is set, and set properly");
   const off = await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: TOKEN });
   check("with no OPERATOR_TOKEN every endpoint is a 404, token or not",
-        Object.keys(off.answers).length === 17 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+        Object.keys(off.answers).length === 21 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("an empty one does not match an empty header",
         Object.values((await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: "" })).answers).every((s) => s === 404));
   check("and the API document does not mention any", off.documented.length === 0, off.documented.join(" "));
@@ -203,19 +203,24 @@ async function main() {
   check("and one with a space in it", /OPERATOR_TOKEN contains/.test((await probe({ OPERATOR_TOKEN: `${TOKEN} x` })).refused ?? ""));
   const on = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: `${TOKEN}x` });
   check("with one, another is a 401 from all of them", on.refused === null && Object.values(on.answers).every((s) => s === 401), JSON.stringify(on.answers));
-  check("and the document has them", on.documented.length === 14, on.documented.join(" "));
+  check("and the document has them", on.documented.length === 16, on.documented.join(" "));
 
   // Nothing listens there. The first route is the one that is in nobody's name.
   const noDatabase = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, DATABASE_URL: "postgresql://nobody:nothing@127.0.0.1:9/none" }).catch(() => null);
   check("with the database gone every endpoint says so in the one shape for errors",
-        noDatabase !== null && Object.keys(noDatabase.answers).length === 17 && Object.values(noDatabase.answers).every((s) => s === 500) &&
+        noDatabase !== null && Object.keys(noDatabase.answers).length === 21 && Object.values(noDatabase.answers).every((s) => s === 500) &&
         Object.values(noDatabase.said).every((s) => s === '{"error":"Something went wrong at our end."}'), JSON.stringify(noDatabase?.said));
 
-  const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "" });
+  const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "", CAMERA_URL: "" });
   const without = Object.entries(printerless.answers).filter(([, status]) => status !== 404).map(([route]) => route).sort();
   check("without a printer all but the first three are a 404, whatever was sent",
         without.join() === "GET [id]/route.ts,GET admins/route.ts,POST [id]/approve/route.ts".replaceAll("[id]", "requests/[id]").split(",").sort().join() &&
         printerless.documented.length === 3, `${without.join(" ")} ${printerless.documented.join(" ")}`);
+
+  const cameraless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, CAMERA_URL: "" });
+  const gone = Object.entries(cameraless.answers).filter(([, status]) => status === 404).map(([route]) => route);
+  check("and without a camera the four for replays",
+        gone.length === 4 && gone.every((route) => route.includes(" replays/")) && cameraless.documented.length === 14, gone.join(" "));
 
   // ------------------------------------------------------------------
   section("which token opens what");
@@ -1017,10 +1022,22 @@ async function main() {
   let theirs = "";
   for (let i = 0; i < 50 && !theirs; i++) { await pause(100); theirs = (await printer("/_seen")).state.taskId as string; }
   const mistaken = await job(astray.id, { ...slice, modelSha256: astray.model, taskId: theirs });
+  /** A replay of it was sent as well, for these. Only what the database has of it. */
+  const film = (on: number[]) => db.printReplay.create({ data: {
+    taskId: theirs, storageKey: `film-${on.join("-")}`, fileSize: 1, received: 1, sha256: "d".repeat(64), sentBy: "x",
+    printedAt: new Date(), completedAt: new Date(), tickets: { create: on.map((storyId) => ({ storyId })) },
+  } });
+  const filmOn = async () => (await aylaB.send("GET", "/api/replays")).body.replays.flatMap((r: { tickets: { id: number }[] }) => r.tickets.map((t) => t.id)).join();
+  await film([astray.id]);
+  const filmBefore = await filmOn();
   await pause(1_000);
   const cleared = await until(both.id, ["printing", "failed"], 25_000);
   check("while the start is open it can be", mistaken.status === 201, mistaken.text);
   check("  once the start knows its print, the mistaken record is gone", cleared.body.start.taskId === theirs && (await of(theirs)).length === 0, JSON.stringify(await of(theirs)));
+  const filmAfter = await filmOn();
+  check("  and its ticket no longer has the replay that was sent for it", filmBefore === String(astray.id) && filmAfter === "", `${filmBefore} | ${filmAfter}`);
+  await db.printReplay.deleteMany();
+  await film([both.id, astray.id]);
   // As if it had been written at that very moment.
   if ((await of(theirs)).length === 0) await db.printJob.create({ data: {
     taskId: theirs, filename: "x.goo", sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x",
@@ -1030,6 +1047,8 @@ async function main() {
   const settled = await ended(both.id, theirs, "failed", "Came off the plate");
   check("  and one that is there all the same does not stand in the way of how it ended", settled.body?.moved?.to === "Accepted" &&
         (await of(theirs)).map((j) => `${j.storyId} ${j.state}`).join() === `${both.id} failed` && (await statusOf(astray.id)) === "Accepted", settled.text);
+  check("  and then too only its own ticket keeps the replay", (await filmOn()) === String(both.id), await filmOn());
+  await db.printReplay.deleteMany();
 
   // ------------------------------------------------------------------
   section("one plate, several requests");

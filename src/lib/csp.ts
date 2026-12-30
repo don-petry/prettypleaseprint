@@ -19,9 +19,15 @@
  * by `style-src-attr`. Splitting the two keeps the broad allowance off the
  * directive that can pull in a whole stylesheet.
  *
+ * `media-src` is only said where a camera is configured, and is `default-src`'s
+ * 'self' otherwise. The live view has no end, so the browser cannot be given its
+ * address: a script hands it over piece by piece, and in Chrome the one way to
+ * put that in a <video> is an address of `blob:`. Only this origin's own scripts
+ * can make one, and nothing but sound and picture can be loaded through it.
+ *
  * Development relaxes script-src because the dev server needs eval for HMR.
  */
-export function buildCsp(nonce: string, isProd: boolean): string {
+export function buildCsp(nonce: string, isProd: boolean, camera = false): string {
   return [
     "default-src 'self'",
     isProd
@@ -32,6 +38,7 @@ export function buildCsp(nonce: string, isProd: boolean): string {
     "style-src-attr 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob:",
+    ...(camera ? ["media-src 'self' blob:"] : []),
     // This app talks to its own origin only. No analytics, CDN or beacons.
     // Model files are streamed by /api/models/[id], so the viewer needs
     // nothing wider than this.

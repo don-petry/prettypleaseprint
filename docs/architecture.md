@@ -575,6 +575,56 @@ it cannot count for the one as it goes to the other, and no two wait for each ot
 `npm run verify:printer` and `npm run verify:operator` drive it against
 `scripts/stubs/printer-stub.mjs`, which counts the commands it is given.
 
+## Watching the printer
+
+`CAMERA_URL` names a go2rtc that has the printer's camera. `src/lib/camera.ts` passes
+on what it has, and `src/lib/replays.ts` keeps videos of whole prints.
+
+**The app stands in between, and is not a proxy.** A browser never learns where the
+camera is, and nothing a browser sends becomes part of an address. The app asks for two
+things only, `api/stream.mp4` and `api/frame.jpeg` of the one stream in the
+environment, with a client that follows no redirect. What comes back is looked at
+first: one H.264 track and no sound, or a whole JPEG.
+
+**One MP4 without an end, rather than HLS or WebRTC.** HLS leaves no connection to
+close: whether anybody is still watching has to be guessed from requests that stop.
+WebRTC goes around the app, so it could not check anybody after the start, and it does
+not pass an HTTP tunnel. Here one connection from a browser is one to the camera, and
+when either closes the other does. A script feeds it to the `<video>`, through
+`MediaSource`, or `ManagedMediaSource` on an iPhone. It drops what is behind when it has
+fallen back more than a few seconds. Where that cannot be done, there is a still every
+two seconds.
+
+**Whoever watches has a view.** It is a line in memory with an end, opened before
+anything is asked of the camera, and named in every request. Views are what is counted
+and what runs out. After a restart there are none, and a page is told `410`, as it is
+when its time is up. There is one app process, as for `upload-slots.ts`; with two, each
+would count its own.
+
+**An answer that takes minutes is checked while it is given.** The usual gate looks
+once, when a request comes in. `src/lib/relay.ts` asks again every ten seconds whether
+the session is there and may still watch, and ends the answer when not. It is also the
+one place where a source is closed, whoever ended it: the browser, the end of the view,
+fifteen seconds of silence from the camera, or a browser that reads nothing. It takes
+from the source only what is read, so a slow browser costs no memory. A replay goes
+through it too.
+
+**A replay is seen by whoever may open one of its tickets.** That is `storyScope`, on a
+table that joins the two, and there is no second rule. The same scope picks the titles
+that are said beside it. One plate is one row and one file, by the printer's id for the
+print, however many tickets were on it. Those tickets are the ones on the print's record,
+and only without a printer the ones that the sender names. When the record is moved to
+another ticket, the first one loses the replay, and the new one has it once it is sent
+again. How a print ended is said by the viewer's own tickets, and left out where those
+differ.
+
+**The policy gets one directive, where there is a camera.** `media-src 'self' blob:` is
+for the live view: in Chrome a `MediaSource` can only be given to a `<video>` as an
+address of that kind. Without `CAMERA_URL` the policy is what it was, to the byte.
+
+`npm run verify:camera` drives it against `scripts/stubs/camera-stub.mjs`, which counts
+the connections it has open. Whether a video plays is looked at in Chrome.
+
 ## Single sign-on
 
 Where a deployment switches it on, people sign in through an OpenID Connect
@@ -955,6 +1005,14 @@ src/lib/
   sliced-retention.ts    when a sliced file is removed
   printing.ts            the plate's confirmation and the start: every condition, and what became of it
   print-job.ts           one print by the printer's id: seen printing, finished, or noted as failed
+  camera-source.ts       CAMERA_URL and the rest: read, and refused by name
+  camera.ts              the live view: who may watch, how many, and what is asked of go2rtc
+  relay.ts               passing a source to one browser, for as long as both are there and it may
+  now-printing.ts        what the printer says it is doing, asked seldom
+  replays.ts             videos of whole prints: taking one in, who may see it, sending it out
+  replay-retention.ts    when a replay is removed
+  mp4.ts                 whether a file is a video that browsers play, and how long it is
+  byte-range.ts          one Range header — pure
   import.ts              fetching a model from a link, and what it refuses
   import-http.ts         what the clients for those sites share: limits, and failing in words
   import-source.ts       what counts as a link, and which sources are on
@@ -992,6 +1050,8 @@ src/app/
   story/[id]/            a ticket: viewer, facts, priority, conversation
   story/[id]/again/      the request form again, filled in from an old ticket
   library/               the shared library: the grid, an entry, its request form, adding; search/ asks other sites too
+  watch/                 the printer, live
+  replays/               videos of earlier prints: the list, and one of them
   history/               finished prints, filterable, with "Print again"
   me/                    your own tickets and the profile card; your language; the owner's single sign-on panel
   about/                 what the app is, its licence and source, who made it
@@ -1033,7 +1093,7 @@ scripts/
   provider-confirms-probe.ts verify:sso's other child: the auth endpoints with OIDC_CONFIRM_WITHOUT_AUTH_TIME=true
   verify-upload.ts       upload -> board -> ticket, and printing again
   verify-import.ts       a model from a link, and every way the far end can misbehave
-  stubs/                 stand-ins for Printables, Thingiverse, the searched sites, an OIDC provider and a printer
+  stubs/                 stand-ins for Printables, Thingiverse, the searched sites, an OIDC provider, a printer and its camera
   verify-queue.ts        the queue, the flow, priority, prints by person
   verify-frr.ts          the feature-request track, filed and triaged
   verify-benefits.ts     the owner-managed benefits catalogue

@@ -87,6 +87,7 @@ function ignored(field: SettingKey, before: Stored): unknown {
     const schema = field === "resinTiming" ? ResinTimingText : ResinCostText;
     return value !== null && !schema.safeParse(value).success ? value : undefined;
   }
+  if (field === "cameraAdminsOnly") return undefined;
   const value = before[field];
   return value !== null && !DisplayName.safeParse(value).success ? value : undefined;
 }
@@ -139,6 +140,8 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
     raw[field] =
       field === "importSources"
         ? formData.getAll("importSources").map(String)
+        : field === "cameraAdminsOnly"
+        ? formData.has(field)
         : field === "buildVolume"
         ? sizes(formData, field)
         : field === "resinTiming" || field === "resinCost"
@@ -165,7 +168,7 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
       const [row] = await tx.$queryRaw<Stored[]>`
         SELECT "passkeyRpName", COALESCE("importSources", ARRAY[]::TEXT[]) AS "importSources", "mailFromName",
                "defaultLocale", COALESCE("buildVolume", ARRAY[]::DOUBLE PRECISION[]) AS "buildVolume",
-               "resinTiming", "resinCost"
+               "resinTiming", "resinCost", "cameraAdminsOnly"
         FROM "instanceSettings" WHERE "id" = ${SETTINGS_ID} FOR UPDATE`;
       const before: Stored = row!;
       const next: Stored = { ...before, ...input };
@@ -175,6 +178,8 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
       const changes: Record<string, { from: unknown; to: unknown; cleared?: unknown }> = {};
       for (const field of fields) {
         if (JSON.stringify(before[field]) === JSON.stringify(next[field])) continue;
+        // Never said, and an unticked box: the same thing.
+        if (field === "cameraAdminsOnly" && !before[field] && !next[field]) continue;
         const cleared = ignored(field, before);
         changes[field] = {
           from: effectiveBefore[field].value,

@@ -54,6 +54,8 @@ export type Status = {
     /** How far it is, and of how many. Null when it does not say. */
     layer: number | null;
     layers: number | null;
+    /** By its own estimate. Null when it does not make one. */
+    secondsLeft: number | null;
   };
   /** Lifts the release film has taken: one more with every layer printed. */
   film: number | null;
@@ -94,6 +96,10 @@ function seconds(v: unknown): number | null {
   return at === null || at < 1.6e9 || at > 1e11 ? null : at;
 }
 
+/** Both in milliseconds. A printer that does not count them says 0. */
+const left = (spent: number | null, total: number | null) =>
+  spent === null || !total || spent > total ? null : Math.round((total - spent) / 1000);
+
 function readStatus(raw: unknown): Status {
   const print = isObject(raw) ? raw.PrintInfo : null;
   if (!isObject(raw) || !isObject(print)) throw new SdcpError("a status without the parts one has");
@@ -115,6 +121,7 @@ function readStatus(raw: unknown): Status {
       taskId: print.TaskId,
       layer: whole(print.CurrentLayer),
       layers: whole(print.TotalLayer),
+      secondsLeft: left(whole(print.CurrentTicks), whole(print.TotalTicks)),
     },
     film: Number.isInteger(raw.ReleaseFilm) ? (raw.ReleaseFilm as number) : null,
   };

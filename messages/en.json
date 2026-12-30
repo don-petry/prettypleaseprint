@@ -59,7 +59,9 @@
       "guestList": "Guest list",
       "mail": "Mail",
       "settings": "Settings",
-      "audit": "Audit"
+      "audit": "Audit",
+      "watch": "Live",
+      "replays": "Replays"
     },
     "activity": {
       "button": "Activity",
@@ -285,8 +287,11 @@
       "buildVolume": "build volume",
       "resinTiming": "resin timing",
       "resinCost": "resin cost",
-      "importSources": "importing from"
-    }
+      "importSources": "importing from",
+      "cameraAdminsOnly": "camera for admins only"
+    },
+    "yes": "yes",
+    "no": "no"
   },
   "adminSettings": {
     "kicker": "Behind the counter",
@@ -332,6 +337,10 @@
         "option": "Let people paste a {source} link instead of uploading a file",
         "noToken": "(needs its token set on the host first)",
         "help": "The server then fetches the model from that site itself, on the word of whoever pasted the link. It needs outbound HTTPS to it. Switching it on or off is on the audit trail."
+      },
+      "cameraAdminsOnly": {
+        "label": "Only admins may watch the camera",
+        "help": "Otherwise everybody with an account here can. A camera may show more of the room than the printer. Replays are not affected: those go by who may open the ticket."
       }
     },
     "save": "Save",
@@ -848,5 +857,59 @@
       "unreadable": "{site} answered in a way this app does not understand. Its API may have changed.",
       "refused": "{site} refused the search."
     }
+  },
+  "watch": {
+    "kicker": "Live",
+    "title": "The printer, right now",
+    "intro": "The camera is only on while somebody is watching. It has no sound, and nothing is recorded here.",
+    "toReplays": "Watch earlier prints",
+    "live": {
+      "label": "The printer’s camera",
+      "starting": "Asking the camera for a picture…",
+      "live": "Live",
+      "stills": "One picture every few seconds, because the video does not work here.",
+      "dark": "It is dark in there. The camera works, and there is no light to see by.",
+      "off": "The camera is not answering. It may be switched off, or have as many people watching as it can take. Everything else here works as always.",
+      "asking": "Still watching? The camera was switched off for now.",
+      "busyYou": "You are watching in other windows already. Close one of them and try again.",
+      "busyAll": "As many people are watching as the camera can take. Try again in a while.",
+      "notYours": "Only the printer owner can watch the camera.",
+      "signedOut": "You are signed out. Sign in again to go on watching.",
+      "stopped": "Stopped.",
+      "play": "Play",
+      "stop": "Stop",
+      "watch": "Watch",
+      "again": "Try again",
+      "yes": "Yes, go on",
+      "signIn": "Sign in",
+      "printing": "Printing",
+      "paused": "Paused",
+      "idle": "The printer is not printing.",
+      "aPrint": "a print",
+      "layer": "Layer {layer} of {layers}",
+      "left": "{hours, plural, =0 {} other {# h }}{minutes} min left, by the printer’s estimate"
+    }
+  },
+  "replays": {
+    "kicker": "Replays",
+    "title": "Prints, from the first layer to the last",
+    "titleOne": "A print, sped up",
+    "intro": "Each is one whole print in a few minutes. You see the ones that had something of yours on the plate.",
+    "introAdmin": "Each is one whole print in a few minutes, newest first.",
+    "empty": "No replays yet. One appears here when a print with a request of yours on it has been recorded.",
+    "emptyAdmin": "No replays yet. Whatever records the camera sends them here when a print is over.",
+    "back": "All replays",
+    "older": "Older",
+    "live": "Watch the printer now",
+    "printed": "Printed {ago}",
+    "length": "{minutes}:{seconds}",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "play": "Watch the replay of the print from {ago}",
+    "video": "Sped-up video of the print from {ago}, without sound",
+    "yours": "On this plate",
+    "onTicket": "The print, sped up",
+    "onTicketMore": "Earlier tries",
+    "watchLive": "Watch it print"
   }
 }

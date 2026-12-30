@@ -80,6 +80,12 @@ none of these.
 | `POST` | `/api/printer/ready` | "Plate clear, printer ready": `{ "plateEmpty": true, "resinReady": true, "tankReady": true }`. For one start, for 30 minutes. |
 | `POST` | `/api/stories/{id}/print` | Start the sliced file named by `sha256`. `202`; `GET` says how it goes, and `409` why not. |
 | `POST` | `/api/stories/{id}/print/cancel`, `/close` | Call off one that is still being sent; close one the printer never answered. |
+| `POST` | `/api/camera/views` | Begin to watch the printer: `{ view: { id, endsAt } }`. `429` with two open already, `503` with six in all. *Where there is a camera*, as are the next three. |
+| `DELETE` | `/api/camera/views/{id}` | Stop. |
+| `GET` | `/api/camera/views/{id}/live`, `/still` | The video, an MP4 without an end; or one JPEG, once a second at most. `410` when the view is over: open another. |
+| `GET` | `/api/camera/views/{id}/printing` | What the printer is doing, and which ticket it is if you may open it. |
+| `GET` | `/api/replays` | Replays of prints that had something of yours on the plate. `?after=` takes `nextCursor`. |
+| `GET` | `/api/replays/{id}/video` | One of them, with `Range`. |
 | `GET` | `/api/library` | The shared library, newest first. `?q=` searches titles; `?retired=true` finds an admin the retired ones. |
 | `POST` | `/api/library` | Add a model: multipart with a file, or JSON with a `storyId` whose file to copy. *Admins.* |
 | `GET` | `/api/library/{id}` | One entry. An admin also gets `file.mesh`, as on a ticket: how many edges are open, shared by more than two triangles or flipped; and `sha256`, `version` and `versions`, as under [the request token](#replacing-a-file). |
@@ -282,8 +288,8 @@ For a tool that an admin tells what to do: a slicing and printing helper on
 their own machine. It approves, attaches, passes on what they saw at the printer,
 starts, and follows the print. Off unless the instance sets `OPERATOR_TOKEN` — see
 [A token for a printing tool](deployment.md#a-token-for-a-printing-tool). Without
-it everything below is `404`, and all but the first three rows are without
-`PRINTER_ADDRESS`.
+it everything below is `404`. Without `PRINTER_ADDRESS` all but the first three rows
+are. [Replays](#sending-a-replay) need a camera, and not a printer.
 
 Two headers on every request: **`X-Operator-Token`**, and **`X-On-Behalf-Of`** with
 the id of the admin who said so. An id that is not an active admin's is `403`. The
@@ -409,6 +415,46 @@ There is one thing that the look on the ticket's page does not catch. It has no
 `confirmedAt`: it counts from the press of the button, and the printer is read right
 then. **A print that was started and stopped again between somebody's look and their
 press goes unnoticed.**
+
+### Sending a replay
+
+A short video of a whole print, for the tickets that were on the plate. Where there is
+a `CAMERA_URL`; without one it is `404`.
+
+| | | |
+| --- | --- | --- |
+| `POST` | `/api/operator/replays` | `{ "taskId": "…", "size": 18941641, "sha256": "…" }`. `201` with `upload: { id, received, pieceBytes }`, or `200` when that file is here already. |
+| `PUT` | `/api/operator/replays/{id}?offset=0` | The next piece, `pieceBytes` at most. `409` has `received`: go on from there. |
+| `POST` | `/api/operator/replays/{id}` | That was all. The file is checked, and can be watched. |
+| `DELETE` | `/api/operator/replays/{id}` | Take it away, finished or not. |
+
+```bash
+size=$(wc -c < replay.mp4); sum=$(sha256sum replay.mp4 | cut -d' ' -f1)
+open=$(op replays -H 'content-type: application/json' \
+  -d "{\"taskId\":\"$task\",\"size\":$((size)),\"sha256\":\"$sum\"}")
+id=$(jq -r '.upload.id // empty' <<<"$open"); step=$(jq -r '.upload.pieceBytes // 0' <<<"$open")
+if [ -n "$id" ]; then
+  for ((at = $(jq .upload.received <<<"$open"); at < size; at += step)); do
+    tail -c +$((at + 1)) replay.mp4 | head -c "$step" |
+      op "replays/$id?offset=$at" -X PUT -H 'content-type: application/octet-stream' --data-binary @-
+  done
+  op "replays/$id" -X POST
+fi
+```
+
+- **The record of the print decides who may watch**: whoever may open one of the
+  tickets on its plate. After the record was corrected, send the same file again and
+  the replay goes by the new one. A ticket whose record goes has the replay no longer.
+  One with no ticket left is removed, and an upload with none is `409` when you finish it.
+- **The print has to be on record first**: started from the site, or
+  attached with `prints` or `…/job`.
+- **Without a `PRINTER_ADDRESS`** there are no such records. Then `taskId` is any name
+  of yours for the print, and `"tickets": [4, 7]` has to name every ticket on the plate.
+  One that is still `Requested`, or was declined, is refused. Elsewhere `tickets` is `400`.
+- **One print has one replay.** Another file for the same `taskId` takes the place of
+  the one before, once it is whole.
+- It has to be an MP4 with one H.264 picture track, no sound and a length. Anything
+  else is `422` and is removed. An upload that is not finished within a day is too.
 
 ## Errors
 

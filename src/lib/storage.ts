@@ -181,6 +181,10 @@ export async function copyModel(srcKey: string, destKey: string): Promise<void> 
 export const slicedKeyFor = (): string =>
   storageKeyFor(".stl").replace(/^models\//, "sliced/").replace(/\.stl$/, ".goo");
 
+/** Replays of prints (src/lib/replays.ts) come in pieces too. */
+export const replayKeyFor = (): string =>
+  storageKeyFor(".stl").replace(/^models\//, "replays/").replace(/\.stl$/, ".mp4");
+
 /**
  * Writes one piece at its place, making the file if this is the first. Not the
  * careful dance `writeAtomically` does: whether a sliced file is whole is

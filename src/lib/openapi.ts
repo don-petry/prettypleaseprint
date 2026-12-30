@@ -11,11 +11,13 @@ import { IMPORT_SOURCES } from "@/lib/import-source";
 import { BodySchema, DeclineReasonSchema, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, ReasonSchema } from "@/lib/stories";
 import { LIBRARY_LIMIT_DEFAULT, LIBRARY_LIMIT_MAX, LibraryEntrySchema, LibraryReplacementSchema } from "@/lib/library";
 import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
+import { cameraConfigured } from "@/lib/camera-source";
 import { printerConfigured } from "@/lib/printer-address";
 import { ON_BEHALF_OF_HEADER } from "@/lib/operator";
 import { OPERATOR_TOKEN_HEADER, operatorToken } from "@/lib/operator-token";
 import { PrintJobSchema, PrintGoodSchema, PrintNoteSchema, PrintPlateSchema } from "@/lib/print-job";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
+import { MAX_REPLAY_BYTES } from "@/lib/upload-limits";
 
 /**
  * The OpenAPI document, assembled at request time.
@@ -1183,7 +1185,7 @@ function printerPaths(helper: boolean) {
  * The owner's own tool, with the operator token. The same operations as an
  * admin has, less some, and each in the name of one.
  */
-function operatorPaths(printer: boolean) {
+function operatorPaths(printer: boolean, camera: boolean) {
   const common = { tags: ["operator"], security: [{ operatorToken: [] }] };
   const errors = {
     "401": errorResponse("No operator token, or the wrong one."),
@@ -1388,6 +1390,88 @@ function operatorPaths(printer: boolean) {
     },
   };
 
+  const replayId = { name: "id", in: "path", required: true, description: "As the upload was opened with.", schema: { type: "string" } };
+  const sent = { $ref: "#/components/schemas/SentReplay" };
+  const withCamera = !camera ? {} : {
+    "/api/operator/replays": {
+      post: {
+        ...common,
+        summary: "Open an upload of a print's replay",
+        description:
+          "One per print, whoever was on the plate. The record of the print says which requests were: whoever may open one of " +
+          "them may watch, and nobody else. Only an instance without a printer has no such records, and there `tickets` has to " +
+          "name them all; elsewhere it is refused. The same file again is a `200`, or the unfinished upload to go on with, " +
+          "and brings the tickets up to date. Another file for the " +
+          "same print takes the place of the one before once it is whole.",
+        requestBody: body({
+          type: "object",
+          required: ["taskId", "size", "sha256"],
+          properties: {
+            taskId: { type: "string", description: "The printer's id for the print." },
+            tickets: { type: "array", minItems: 1, maxItems: 50, items: { type: "integer" }, description: "Without a printer only: every request on the plate." },
+            size: { type: "integer", description: `Bytes, ${formatBytes(MAX_REPLAY_BYTES)} at most.` },
+            sha256: DIGEST,
+          },
+        }),
+        responses: {
+          "201": json("Send the pieces.", {
+            type: "object",
+            properties: {
+              replay: { type: "null" },
+              upload: {
+                type: "object",
+                properties: { id: { type: "string" }, size: { type: "integer" }, received: { type: "integer" }, pieceBytes: { type: "integer" } },
+              },
+            },
+          }),
+          "200": json("It is here already.", { type: "object", properties: { replay: sent, upload: { type: "null" } } }),
+          "400": errorResponse("A field did not parse."),
+          "404": errorResponse("No such ticket."),
+          "409": errorResponse("No ticket has that print on record, its record was being changed, or a ticket that was named cannot have been on a plate."),
+          "413": errorResponse("Larger than the cap."),
+          "507": errorResponse("No room left for replays."),
+          ...errors,
+        },
+      },
+    },
+    "/api/operator/replays/{id}": {
+      put: {
+        ...common,
+        summary: "Send the next piece of a replay",
+        description: "As for a sliced file: in order, `pieceBytes` at most each. After a `409`, go on from `received`.",
+        parameters: [replayId, { name: "offset", in: "query", required: true, schema: { type: "integer" }, description: "How many bytes came before." }],
+        requestBody: { required: true, content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } },
+        responses: {
+          "200": json("Taken.", { type: "object", properties: { received: { type: "integer" } } }),
+          "400": errorResponse("No `offset`, an empty piece, or more than the upload was opened for."),
+          "404": errorResponse("No such upload."),
+          "409": json("Not the next piece.", { type: "object", properties: { error: { type: "string" }, received: { type: "integer" } } }),
+          "413": errorResponse("The piece is too large."),
+          ...errors,
+        },
+      },
+      post: {
+        ...common,
+        summary: "Say that a replay is whole",
+        description: "It has to be the file that was named, and an MP4 with one H.264 picture track and no sound, and some ticket it was opened for still has to be on the record of the print. Otherwise it is removed.",
+        parameters: [replayId],
+        responses: {
+          "200": json("It can be watched.", { type: "object", properties: { replay: sent } }),
+          "404": errorResponse("No such upload."),
+          "409": errorResponse("Not all of it has arrived, or the print is on record for none of its tickets any more."),
+          "422": errorResponse("Another file, or not a video this takes."),
+          ...errors,
+        },
+      },
+      delete: {
+        ...common,
+        summary: "Take a replay away, finished or not",
+        parameters: [replayId],
+        responses: { "200": json("Gone.", { type: "object", properties: { removed: { const: true } } }), "404": errorResponse("No such replay."), ...errors },
+      },
+    },
+  };
+
   const person = { name: ON_BEHALF_OF_HEADER, in: "header", required: true, description: "The id of the admin who said so.", schema: { type: "string" } };
   return {
     "/api/operator/admins": {
@@ -1403,9 +1487,146 @@ function operatorPaths(printer: boolean) {
         },
       },
     },
-    ...Object.fromEntries(Object.entries({ ...everywhere, ...withPrinter }).map(([path, item]) => [path, { parameters: [person], ...item }])),
+    ...Object.fromEntries(Object.entries({ ...everywhere, ...withPrinter, ...withCamera }).map(([path, item]) => [path, { parameters: [person], ...item }])),
   };
 }
+
+/** Watching the printer, and what it printed. For a session, as the pages are. */
+function cameraPaths() {
+  const viewId = { name: "id", in: "path", required: true, description: "As the view was opened with.", schema: { type: "string" } };
+  const over = { "403": errorResponse("Only the printer owner can watch the camera."), "410": errorResponse("The view is over. Open another."), ...COMMON_ERRORS };
+  const camera = { ...over, "502": errorResponse("The camera is not answering.") };
+  return {
+    "/api/camera/views": {
+      post: {
+        tags: ["camera"],
+        summary: "Begin to watch the printer",
+        description:
+          "Everything else here is within a view. It ends by itself at `endsAt`, when a session does, and when nothing was " +
+          "asked in it for a quarter of a minute. The camera is not asked for anything yet.",
+        responses: {
+          "201": json("Begun.", {
+            type: "object",
+            properties: { view: { type: "object", properties: { id: { type: "string" }, endsAt: { type: "string", format: "date-time" } } } },
+          }),
+          "403": over["403"],
+          "429": errorResponse("Watching in too many windows already."),
+          "503": errorResponse("Too many people are watching."),
+          ...COMMON_ERRORS,
+        },
+      },
+    },
+    "/api/camera/views/{id}": {
+      delete: {
+        tags: ["camera"],
+        summary: "Stop watching",
+        parameters: [viewId],
+        responses: { "200": json("Over, also if it was before.", { type: "object", properties: { ended: { const: true } } }), ...COMMON_ERRORS },
+      },
+    },
+    "/api/camera/views/{id}/live": {
+      get: {
+        tags: ["camera"],
+        summary: "The camera's video",
+        description: "A fragmented MP4 without an end: H.264, no sound. The connection to the camera closes with this one.",
+        parameters: [viewId],
+        responses: { "200": { description: "The video.", content: { "video/mp4": { schema: { type: "string", format: "binary" } } } }, ...camera },
+      },
+    },
+    "/api/camera/views/{id}/still": {
+      get: {
+        tags: ["camera"],
+        summary: "One picture from the camera, now",
+        parameters: [viewId],
+        responses: {
+          "200": { description: "The picture.", content: { "image/jpeg": { schema: { type: "string", format: "binary" } } } },
+          "429": errorResponse("More than one a second."),
+          ...camera,
+        },
+      },
+    },
+    "/api/camera/views/{id}/printing": {
+      get: {
+        tags: ["camera"],
+        summary: "What the printer says it is doing",
+        description: "`ticket` is null for a print that has nothing on it that you may open. `secondsLeft` is the printer's own estimate.",
+        parameters: [viewId],
+        responses: {
+          "200": json("As far as it is known.", {
+            type: "object",
+            properties: {
+              printing: {
+                type: "object",
+                properties: {
+                  state: { type: "string", enum: ["unknown", "idle", "printing", "paused"] },
+                  layer: { type: ["integer", "null"] }, layers: { type: ["integer", "null"] }, secondsLeft: { type: ["integer", "null"] },
+                  ticket: { type: ["object", "null"], properties: { id: { type: "integer" }, ref: { type: "string" }, title: { type: "string" } } },
+                },
+              },
+            },
+          }),
+          ...over,
+        },
+      },
+    },
+    "/api/replays": {
+      get: {
+        tags: ["camera"],
+        summary: "Replays of prints that had something of yours on the plate",
+        description: "Newest first. The printer owner sees all. Another person's ticket on the same plate is not mentioned.",
+        parameters: [{ name: "after", in: "query", required: false, schema: { type: "string" }, description: "`nextCursor` of the page before." }],
+        responses: {
+          "200": json("One page.", {
+            type: "object",
+            properties: { replays: { type: "array", items: { $ref: "#/components/schemas/Replay" } }, nextCursor: { type: ["string", "null"] } },
+          }),
+          "400": errorResponse("Not a cursor."),
+          ...COMMON_ERRORS,
+        },
+      },
+    },
+    "/api/replays/{id}/video": {
+      get: {
+        tags: ["camera"],
+        summary: "Watch a replay",
+        description: "Whole, or the one range that is asked for.",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string" } },
+          { name: "Range", in: "header", required: false, schema: { type: "string", examples: ["bytes=0-1048575"] } },
+        ],
+        responses: {
+          "200": { description: "All of it.", content: { "video/mp4": { schema: { type: "string", format: "binary" } } } },
+          "206": { description: "That part.", content: { "video/mp4": { schema: { type: "string", format: "binary" } } } },
+          "404": errorResponse("No such replay, or not one you may watch."),
+          "416": { description: "It is not that long." },
+          "502": errorResponse("The file could not be read from disk."),
+          ...COMMON_ERRORS,
+        },
+      },
+    },
+  };
+}
+
+const REPLAY_FIELDS = {
+  id: { type: "string" },
+  printedAt: { type: "string", format: "date-time" },
+  seconds: { type: "number" }, width: { type: "integer" }, height: { type: "integer" }, size: { type: "integer" },
+};
+const CAMERA_SCHEMAS = {
+  Replay: {
+    type: "object",
+    properties: {
+      ...REPLAY_FIELDS,
+      outcome: { type: ["string", "null"], enum: ["finished", "failed", "cancelled", null] },
+      tickets: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, ref: { type: "string" }, title: { type: "string" } } } },
+      url: { type: "string" },
+    },
+  },
+  SentReplay: {
+    type: "object",
+    properties: { ...REPLAY_FIELDS, taskId: { type: "string" }, sha256: { type: "string" }, tickets: { type: "array", items: { type: "integer" } } },
+  },
+};
 
 /**
  * Better Auth's half, re-based.
@@ -1474,6 +1695,7 @@ export async function buildOpenApiDocument() {
   const authHalf = await authPaths();
   const helper = requestToken() !== null;
   const operator = operatorToken() !== null;
+  const camera = cameraConfigured();
 
   return {
     openapi: "3.1.0",
@@ -1515,6 +1737,7 @@ export async function buildOpenApiDocument() {
       ...(printerConfigured()
         ? [{ name: "printer", description: "Sliced files, and starting them on the printer. Admins only." }]
         : []),
+      ...(camera ? [{ name: "camera", description: "The printer's camera, and replays of prints." }] : []),
       ...(operator
         ? [{ name: "operator", description: "For the owner's own tool, with the operator token and in an admin's name. A session does nothing here." }]
         : []),
@@ -1562,6 +1785,7 @@ export async function buildOpenApiDocument() {
       schemas: {
         Error: ERROR,
         Story: STORY_SCHEMA,
+        ...(camera ? CAMERA_SCHEMAS : {}),
         LibraryModel: LIBRARY_SCHEMA,
         LibraryModelInFull: LIBRARY_IN_FULL_SCHEMA,
         Comment: COMMENT_SCHEMA,
@@ -2734,7 +2958,8 @@ export async function buildOpenApiDocument() {
 
       ...(helper ? helperPaths() : {}),
       ...(printerConfigured() ? printerPaths(helper) : {}),
-      ...(operator ? operatorPaths(printerConfigured()) : {}),
+      ...(camera ? cameraPaths() : {}),
+      ...(operator ? operatorPaths(printerConfigured(), camera) : {}),
       ...authHalf.paths,
     },
   };

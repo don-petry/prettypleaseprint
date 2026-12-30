@@ -16,6 +16,7 @@ import {
   storyScope,
   type Actor,
 } from "@/lib/scope";
+import { dropUnticketed } from "@/lib/replay-retention";
 import { discardSliced, sweepSliced } from "@/lib/sliced-retention";
 import { copyModel, deleteModel, storageKeyFor } from "@/lib/storage";
 import { extensionOf } from "@/lib/models";
@@ -636,6 +637,8 @@ export async function withdrawStory(actor: Actor, id: number) {
     return files;
   });
   await Promise.all(sliced.map((file) => discardSliced(file.storageKey)));
+  // A failed first try may have left a replay that was only this ticket's.
+  await dropUnticketed().catch((error) => console.error("[replays] not swept", error));
 
   // After the row is gone, so a failure here cannot leave a story pointing at
   // an object that is not there. The reverse would be worse: an orphaned

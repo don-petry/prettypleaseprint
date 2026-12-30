@@ -39,6 +39,11 @@ services:
       # one is the stand-in below, and wins over .env.docker, so no suite can
       # ever talk to a real printer.
       PRINTER_ADDRESS: printer-stub
+      # The same again for a camera. A view lasts a minute here, which is the
+      # least there is, so that `verify:camera` can see one run out.
+      CAMERA_URL: http://camera-stub:4060
+      CAMERA_STREAM: printer
+      CAMERA_VIEW_MINUTES: "1"
       # Pinned, so `verify:settings` covers a field the environment locks —
       # including a forged save of it being refused. MAIL_FROM stays a bare
       # address (.env.docker.example), so the owner's sender name is tested
@@ -124,6 +129,20 @@ services:
       - ./scripts/stubs/printer-stub.mjs:/stub/printer-stub.mjs:ro
     ports:
       - "${PRINTER_STUB_PORT:-4050}:4050"
+  # A stand-in for the restreamer that has the printer's camera, for
+  # `verify:camera`. It counts the connections it has open. Only the port that
+  # says so is published. See scripts/stubs/camera-stub.mjs.
+  camera-stub:
+    image: node:22-alpine
+    container_name: ppp-camera-stub
+    command: ["node", "/stub/camera-stub.mjs"]
+    environment:
+      STUB_ELSEWHERE_ORIGIN: http://camera-stub:4061
+    volumes:
+      - ./scripts/stubs/camera-stub.mjs:/stub/camera-stub.mjs:ro
+      - ./scripts/stubs/media:/stub/media:ro
+    ports:
+      - "${CAMERA_STUB_PORT:-4061}:4061"
   # A stand-in OpenID Connect provider, for `verify:sso` — one that can be told
   # who is signing in, and told to lie. See scripts/stubs/oidc-stub.mjs.
   # Published so the suite can follow the browser's half of the redirect.

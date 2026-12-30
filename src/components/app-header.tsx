@@ -3,6 +3,8 @@ import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 
 import type en from "../../messages/en.json";
+import { mayWatch } from "@/lib/camera";
+import { cameraConfigured } from "@/lib/camera-source";
 import { db } from "@/lib/db";
 import type { Actor } from "@/lib/scope";
 import { relativeTime } from "@/lib/catalog";
@@ -58,6 +60,17 @@ const NAV: Record<Actor["role"], Array<{ key: NavKey; href: string }>> = {
  */
 type NavKey = keyof typeof en.header.nav;
 
+/**
+ * The camera, after the library, where there is one. It is one place, and leads
+ * to the replays: the menu stays on top of the page, and a second one makes it a
+ * row taller on a small phone. Somebody who may not watch live goes to them directly.
+ */
+async function navFor(user: Actor): Promise<Array<{ key: NavKey; href: string }>> {
+  if (!cameraConfigured()) return NAV[user.role];
+  const at = NAV[user.role].findIndex((item) => item.key === "library") + 1;
+  return NAV[user.role].toSpliced(at, 0, await mayWatch(user) ? { key: "watch", href: "/watch" } : { key: "replays", href: "/replays" });
+}
+
 export async function AppHeader({
   user,
   active,
@@ -65,7 +78,7 @@ export async function AppHeader({
   user: Actor;
   active: string;
 }) {
-  const [notifications, passkeyCount, t, clientMessages, timeVoice] = await Promise.all([
+  const [notifications, passkeyCount, t, clientMessages, timeVoice, nav] = await Promise.all([
     db.notification.findMany({
       where: { recipientId: user.id },
       orderBy: { createdAt: "desc" },
@@ -75,6 +88,7 @@ export async function AppHeader({
     getTranslations("header"),
     getClientMessages(CLIENT_GROUPS.header),
     relativeTimeVoice(),
+    navFor(user),
   ]);
 
   // `text` is written once, in English, when the notification is created; it
@@ -129,8 +143,8 @@ export async function AppHeader({
             </div>
 
             <nav className="mt-[11px] flex flex-wrap items-center gap-[6px]">
-              {NAV[user.role].map((item) => {
-                const current = item.href === active;
+              {nav.map((item) => {
+                const current = item.href === active || (item.href === "/watch" && active === "/replays");
                 return (
                   <Link
                     key={item.href}
