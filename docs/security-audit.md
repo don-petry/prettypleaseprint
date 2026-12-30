@@ -1105,6 +1105,36 @@ do what an admin tells it to, a start included. Every row is asserted by
   printer gives a file's name and its layers, and those are compared.
 - **There is no rate limit**, as for the request token.
 
+## Watching the printer
+
+Added after the section above. Off unless `CAMERA_URL` is set. Every row is asserted by
+`npm run verify:camera`.
+
+| The risk | What stops it |
+| --- | --- |
+| The app is made to fetch something else | The address is in the environment only. Nothing from a request goes into it but which of two fixed paths. A redirect is not followed. |
+| The camera's address gets out | It is in no page, answer, header, error or audit row. Every failure of the camera is the same `502`. The server's log may have it. |
+| Somebody watches who may not | Every request needs a session and a view of one's own, and a member is refused where it is kept to admins. Somebody else's view is answered like one that is over. |
+| Somebody goes on watching after they were suspended or signed out | A running answer looks again every ten seconds, and ends. That goes for a replay too. It does not count as activity: a session that is running out runs out. |
+| The camera runs all night | Nothing is asked of it without a view, and a view ends. Its connection closes with the browser's, on a timeout and on an error. The suite counts them. |
+| Watching is used to wear the app out | Two views a person, six in all, one still a second in each. What is passed on is read at the browser's speed and not held. |
+| go2rtc is broken, or not what it was taken for | The start of a video, its silence and a still each have a limit in time and size. What is not H.264 without sound, or a JPEG, is not passed on. |
+| A replay shows somebody a plate that was not theirs | It is `storyScope`, the rule for tickets, asked at every request. Others get `404` and a row in the trail. |
+| A replay's page says who else was on the plate | It names only the tickets that the person may open, and not that there are more. |
+| A file is sent in that is not a video | Only the operator token can send one. Its boxes are read, not its name; it is sent out as `video/mp4` with `nosniff`. Its size and digest are said beforehand and checked after. |
+| Replays fill the disk | A limit for one, for all together, and in days. A half-sent one goes after a day. |
+
+**Accepted, and worth knowing:**
+
+- **The live view shows whatever is in front of the camera**, to every member unless the
+  owner keeps it to admins. So does the plate in a replay: somebody whose part was on it
+  sees the other parts too.
+- **Which tickets were on a plate is the tool's word.** At least one has to have that
+  print on record. Naming one too many shows that person the plate.
+- **A view is ended within about ten seconds, not at once.** What was sent until then is
+  with the browser, and can be kept by it.
+- **The limit on views is held in memory**, and starts at none after a restart.
+
 ## Open items
 
 - **Nothing alerts automatically.** `/admin/audit` surfaces refusals but

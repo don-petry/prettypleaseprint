@@ -236,6 +236,10 @@ with commentary is [`.env.docker.example`](.env.docker.example).
 | `REQUEST_TOKEN` | | Lets your own script add models to the library, change the ones it added and open requests for people, at `/api/helper`, without being able to approve them. **Off when unset**; shorter than 32 characters stops the app. Secret. See [A token for your own script](docs/deployment.md#a-token-for-your-own-script). |
 | `OPERATOR_TOKEN` | | Lets a tool on your own machine do what an admin tells it to, at `/api/operator`: approve a request, attach a sliced file, pass on "plate clear", start the print and follow it to its end. **Off when unset**; shorter than 32 characters, or the same as `REQUEST_TOKEN`, stops the app. Secret, and worth more than the one above. See [A token for a printing tool](docs/deployment.md#a-token-for-a-printing-tool). |
 | `PRINTER_ADDRESS` | | A resin printer on your own network that speaks SDCP V3, as an IP address or a name: admins can then send a ticket's sliced file to it and start the print. **Off when unset**; an IP address that is not private stops the app, and a name that leads to one is refused each time it is used. See [Starting prints from a ticket](docs/deployment.md#starting-prints-from-a-ticket). |
+| `CAMERA_URL` / `CAMERA_STREAM` | | Where your [go2rtc](https://github.com/AlexxIT/go2rtc) answers, like `http://go2rtc:1984`, and what the printer's camera is called there: members can then watch the printer live, and replays of prints that had something of theirs on the plate. **Off when unset**; a wrong value stops the app. See [Watching the printer](docs/deployment.md#watching-the-printer). |
+| `CAMERA_ADMINS_ONLY` | | `true` keeps the live view to admins, `false` gives it to every member. Unset, the owner decides under **Settings**, and it starts as every member; set here, it is locked there. Replays go by the ticket either way. |
+| `CAMERA_VIEW_MINUTES` | | How long somebody watches before the page asks whether they still are, 1 to 240. Default `10`. |
+| `REPLAY_KEEP_DAYS` / `REPLAY_MAX_GB` | | How long a replay is kept, and what all of them may take on the disk. Default `90` days and `20` GB. |
 | `SOURCE_URL` | | Where this instance's source lives, shown in the footer and on `/about`. **Change it if you modify the code** — see [Licence](#licence). Defaults to the upstream repository. |
 | `PPP_REGISTRY` / `PPP_TAG` | | Which published image to run. Pin `PPP_TAG` to a release (`v0.5.0`) or a commit SHA; either is also how you roll back. |
 | `CF_TUNNEL_TOKEN` | | Connector token for `docker-compose.tunnel.yml`, from Cloudflare Zero Trust. A credential: anything holding it can serve the hostnames routed to that tunnel. See [Deploying behind a Cloudflare Tunnel](docs/deployment.md#deploying-behind-a-cloudflare-tunnel). |
@@ -476,7 +480,7 @@ has no outbound internet, set `HIBP_DISABLED=true` — and only then.
 | **[Translation](docs/i18n.md)** | how the catalogue works, adding a key, what the browser is sent, and adding a language |
 | **[Security audit](docs/security-audit.md)** | the OWASP Top 10 assessment, findings, and residual risk accepted |
 | **[Security policy](SECURITY.md)** | how to report a vulnerability |
-| **[Contributing](CONTRIBUTING.md)** | the eighteen suites are the contract; what a good change looks like |
+| **[Contributing](CONTRIBUTING.md)** | the nineteen suites are the contract; what a good change looks like |
 | **[Changelog](CHANGELOG.md)** | what changed in each release |
 
 ## Security
@@ -507,9 +511,9 @@ something, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. The eighteen verification suites in
+Issues and pull requests are welcome. The nineteen verification suites in
 `scripts/` are the contract — `verify:models`, `verify:auth`, `verify:sso`, `verify:upload`,
-`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:search`, `verify:helper`, `verify:printer`, `verify:operator`, `verify:settings`, `verify:api`,
+`verify:import`, `verify:queue`, `verify:frr`, `verify:benefits`, `verify:catalog`, `verify:library`, `verify:search`, `verify:helper`, `verify:printer`, `verify:operator`, `verify:camera`, `verify:settings`, `verify:api`,
 `verify:passkey` and `probe:security`. All but `verify:models` run in CI against the built
 container image rather than a dev server. If a change makes one fail, that is the
 change talking.

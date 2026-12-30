@@ -394,6 +394,7 @@ model Story {
   slicedFiles   SlicedFile[]
   printStarts   PrintStart[]
   printJobs     PrintJob[]
+  replays       PrintReplayTicket[]
 
   @@index([uploaderId])
   @@index([status])
@@ -861,7 +862,53 @@ model InstanceSettings {
   buildVolume   Float[]  @default([])
   resinTiming   String?
   resinCost     String?
+  /// Only admins may watch the camera. Null: not said, and members may too.
+  cameraAdminsOnly Boolean?
   updatedAt     DateTime @updatedAt
 
   @@map("instanceSettings")
+}
+
+/// A sped-up video of one print, made outside the app and sent with the operator
+/// token (src/lib/replays.ts). One per plate, whoever's requests were on it:
+/// the printer's id for the print says which. A row without `completedAt` is an
+/// upload that has not finished. When a replay goes, so does its row; the audit
+/// log keeps that there was one.
+model PrintReplay {
+  id         String @id @default(cuid())
+  /// The printer's own id for the print, as in PrintJob and PrintStart.
+  taskId     String
+  storageKey String @unique
+  fileSize   Int
+  received   Int    @default(0)
+  sha256     String
+
+  /// Read from the file when it was whole.
+  width   Int?
+  height  Int?
+  seconds Float?
+
+  /// When the print was, as far as its record says.
+  printedAt   DateTime
+  sentBy      String
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  tickets PrintReplayTicket[]
+
+  @@index([taskId])
+  @@index([printedAt])
+  @@map("printReplay")
+}
+
+/// Which requests were on the plate. Whoever may open one of them may watch.
+model PrintReplayTicket {
+  replayId String
+  replay   PrintReplay @relation(fields: [replayId], references: [id], onDelete: Cascade)
+  storyId  Int
+  story    Story       @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@id([replayId, storyId])
+  @@index([storyId])
+  @@map("printReplayTicket")
 }

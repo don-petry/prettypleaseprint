@@ -5,6 +5,7 @@ import { SOURCE_LOCALE, languageName } from "@/i18n/locales";
 import { authMethods } from "@/lib/auth-methods";
 import { requireAdmin } from "@/lib/authz";
 import { MAX_BUILD_MM } from "@/lib/build-volume";
+import { cameraConfigured } from "@/lib/camera-source";
 import { ipSource } from "@/lib/client-ip";
 import { mailStatus } from "@/lib/email";
 import { IMPORT_SOURCES, SOURCE_LABEL, credentialProblem } from "@/lib/import-source";
@@ -72,7 +73,8 @@ export default async function SettingsPage({
   const mailAddress =
     settings.mailFrom.kind === "named" ? settings.mailFrom.address : parseMailFrom(settings.mailFrom.header)?.address;
   const mono = (chunks: React.ReactNode) => <span className="font-mono">{chunks}</span>;
-  const editable = SETTING_KEYS.filter((k) => !locked.has(k));
+  const camera = cameraConfigured();
+  const editable = SETTING_KEYS.filter((k) => !locked.has(k) && (k !== "cameraAdminsOnly" || camera));
 
   /** "Set by X" under a field the environment pins; otherwise where the value came from. */
   const origin = (key: SettingKey) => (
@@ -231,6 +233,24 @@ export default async function SettingsPage({
                 </fieldset>
               );
             })}
+
+            {/* Only where there is a camera: elsewhere it decides nothing. */}
+            {camera && (
+              <div className="mb-[22px]" data-setting="cameraAdminsOnly" data-locked={locked.has("cameraAdminsOnly")}>
+                <label className="flex items-center gap-[9px] text-[15px] font-bold text-ink">
+                  <input
+                    type="checkbox"
+                    name={locked.has("cameraAdminsOnly") ? undefined : "cameraAdminsOnly"}
+                    defaultChecked={settings.cameraAdminsOnly.value}
+                    disabled={locked.has("cameraAdminsOnly")}
+                    className="h-[18px] w-[18px] accent-cherry-dk"
+                  />
+                  {t("fields.cameraAdminsOnly.label")}
+                </label>
+                <p className="m-0 mt-[6px] text-[13.5px] leading-[1.5] text-ink-2">{t("fields.cameraAdminsOnly.help")}</p>
+                {origin("cameraAdminsOnly")}
+              </div>
+            )}
 
             <fieldset
               className="m-0 mb-[22px] border-0 p-0"

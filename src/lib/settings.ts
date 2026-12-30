@@ -56,6 +56,9 @@ import {
  *   RESIN_COST       only decide whether an estimate is shown. Each is one
  *                    setting of several figures, all of them or none, since
  *                    with one missing there is nothing to work out.
+ *   CAMERA_ADMINS_ONLY  set if present and not blank. Whatever is not `false`
+ *                    is taken for `true`, and the app does not start on a word
+ *                    that is neither: this one decides who sees the room.
  *
  * Read per call, from the database, with no cache in between: a save applies
  * on the very next request without a restart, and there is no second copy to
@@ -134,6 +137,7 @@ export const SettingsInput = z
     buildVolume: BuildVolumeInput,
     resinTiming: ResinTimingText.nullable(),
     resinCost: ResinCostText.nullable(),
+    cameraAdminsOnly: z.boolean(),
   })
   .partial()
   .strict();
@@ -141,7 +145,7 @@ export type SettingsInput = z.infer<typeof SettingsInput>;
 
 export type SettingKey = keyof z.infer<typeof SettingsInput>;
 export const SETTING_KEYS: readonly SettingKey[] = [
-  "passkeyRpName", "importSources", "mailFromName", "defaultLocale", "buildVolume", "resinTiming", "resinCost",
+  "passkeyRpName", "importSources", "mailFromName", "defaultLocale", "buildVolume", "resinTiming", "resinCost", "cameraAdminsOnly",
 ];
 
 export type Source = "env" | "db" | "default";
@@ -165,6 +169,8 @@ export type EffectiveSettings = {
   /** How long resin takes and what it costs. `null`: not set, and no estimate. */
   resinTiming: Effective<ResinTiming | null>;
   resinCost: Effective<ResinCost | null>;
+  /** Whether the camera (src/lib/camera.ts) is for admins alone. */
+  cameraAdminsOnly: Effective<boolean>;
 };
 
 export type MailSender =
@@ -184,6 +190,7 @@ export type SettingsRow = {
   buildVolume?: number[];
   resinTiming?: string | null;
   resinCost?: string | null;
+  cameraAdminsOnly?: boolean | null;
 } | null;
 
 type Env = Record<string, string | undefined>;
@@ -383,8 +390,16 @@ export function resolveSettings(
     "price=35 currency=EUR extraPercent=20",
   );
 
+  const camera = env.CAMERA_ADMINS_ONLY?.trim();
+  const saved = row?.cameraAdminsOnly ?? null;
+  const cameraAdminsOnly: Effective<boolean> = {
+    value: camera ? camera !== "false" : saved ?? false,
+    source: camera ? "env" : saved === null ? "default" : "db",
+    envVar: "CAMERA_ADMINS_ONLY",
+  };
+
   return {
-    passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale, buildVolume, resinTiming, resinCost,
+    passkeyRpName, importSources, mailFromName, mailFrom, defaultLocale, buildVolume, resinTiming, resinCost, cameraAdminsOnly,
   };
 }
 
@@ -409,7 +424,7 @@ export async function effectiveSettings(): Promise<EffectiveSettings> {
       where: { id: SETTINGS_ID },
       select: {
         passkeyRpName: true, importSources: true, mailFromName: true, defaultLocale: true, buildVolume: true,
-        resinTiming: true, resinCost: true,
+        resinTiming: true, resinCost: true, cameraAdminsOnly: true,
       },
     });
   } catch (error) {

@@ -59,7 +59,9 @@
       "guestList": "Liste des invités",
       "mail": "Courrier",
       "settings": "Réglages",
-      "audit": "Journal"
+      "audit": "Journal",
+      "watch": "En direct",
+      "replays": "Rediffusions"
     },
     "activity": {
       "button": "Activité",
@@ -285,8 +287,11 @@
       "buildVolume": "volume d’impression",
       "resinTiming": "durée pour la résine",
       "resinCost": "coût de la résine",
-      "importSources": "importer depuis"
-    }
+      "importSources": "importer depuis",
+      "cameraAdminsOnly": "caméra réservée aux admins"
+    },
+    "yes": "oui",
+    "no": "non"
   },
   "adminSettings": {
     "kicker": "Derrière le comptoir",
@@ -332,6 +337,10 @@
         "option": "Permettre de coller un lien {source} au lieu d’envoyer un fichier",
         "noToken": "(son jeton doit d’abord être défini sur l’hôte)",
         "help": "Le serveur va alors chercher le modèle lui-même sur ce site, sur la foi de qui a collé le lien. Il lui faut un accès HTTPS sortant vers ce site. L’activer ou le désactiver est inscrit au journal."
+      },
+      "cameraAdminsOnly": {
+        "label": "Seuls les admins peuvent regarder la caméra",
+        "help": "Sinon, toute personne qui a un compte ici le peut. Une caméra peut montrer plus de la pièce que l’imprimante. Les rediffusions ne changent pas : elles suivent le droit d’ouvrir le ticket."
       }
     },
     "save": "Enregistrer",
@@ -848,5 +857,59 @@
       "unreadable": "{site} a répondu d’une façon que cette application ne comprend pas. Son API a peut-être changé.",
       "refused": "{site} a refusé la recherche."
     }
+  },
+  "watch": {
+    "kicker": "En direct",
+    "title": "L’imprimante, en ce moment",
+    "intro": "La caméra ne tourne que quand quelqu’un regarde. Il n’y a pas de son, et rien n’est enregistré ici.",
+    "toReplays": "Revoir des impressions passées",
+    "live": {
+      "label": "La caméra de l’imprimante",
+      "starting": "On demande une image à la caméra…",
+      "live": "En direct",
+      "stills": "Une image toutes les quelques secondes, car la vidéo ne fonctionne pas ici.",
+      "dark": "Il fait noir là-dedans. La caméra marche, mais il n’y a pas de lumière.",
+      "off": "La caméra ne répond pas. Elle est peut-être éteinte, ou déjà regardée par autant de monde qu’elle peut en servir. Tout le reste fonctionne comme d’habitude.",
+      "asking": "Vous regardez toujours ? La caméra a été coupée en attendant.",
+      "busyYou": "Vous regardez déjà dans d’autres fenêtres. Fermez-en une et réessayez.",
+      "busyAll": "Autant de personnes regardent que la caméra peut en servir. Réessayez dans un moment.",
+      "notYours": "Seule la personne qui gère l’imprimante peut regarder la caméra.",
+      "signedOut": "Vous êtes déconnecté. Reconnectez-vous pour continuer à regarder.",
+      "stopped": "Arrêté.",
+      "play": "Lire",
+      "stop": "Arrêter",
+      "watch": "Regarder",
+      "again": "Réessayer",
+      "yes": "Oui, continuer",
+      "signIn": "Se connecter",
+      "printing": "Impression en cours",
+      "paused": "En pause",
+      "idle": "L’imprimante n’imprime pas.",
+      "aPrint": "une impression",
+      "layer": "Couche {layer} sur {layers}",
+      "left": "Encore {hours, plural, =0 {} other {# h }}{minutes} min, selon l’imprimante"
+    }
+  },
+  "replays": {
+    "kicker": "Rediffusions",
+    "title": "Des impressions, de la première couche à la dernière",
+    "titleOne": "Une impression en accéléré",
+    "intro": "Chacune montre une impression entière en quelques minutes. Vous voyez celles où il y avait quelque chose à vous sur le plateau.",
+    "introAdmin": "Chacune montre une impression entière en quelques minutes, la plus récente d’abord.",
+    "empty": "Pas encore de rediffusion. Il y en aura une ici quand une impression avec une de vos demandes aura été enregistrée.",
+    "emptyAdmin": "Pas encore de rediffusion. Ce qui enregistre la caméra les envoie ici quand une impression est finie.",
+    "back": "Toutes les rediffusions",
+    "older": "Plus anciennes",
+    "live": "Regarder l’imprimante maintenant",
+    "printed": "Imprimé {ago}",
+    "length": "{minutes}:{seconds}",
+    "failed": "Ratée",
+    "cancelled": "Annulée",
+    "play": "Regarder la rediffusion de l’impression ({ago})",
+    "video": "Vidéo accélérée de l’impression ({ago}), sans son",
+    "yours": "Sur ce plateau",
+    "onTicket": "L’impression en accéléré",
+    "onTicketMore": "Essais précédents",
+    "watchLive": "Regarder l’impression"
   }
 }

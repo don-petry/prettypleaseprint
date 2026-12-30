@@ -5,7 +5,7 @@ maintainer — so the bar is not "be an expert", it is "leave it working".
 
 ## The contract
 
-Eighteen verification suites. Seventeen of them run in CI **against the built container
+Nineteen verification suites. Eighteen of them run in CI **against the built container
 image** rather than a dev server; `verify:models` is a pure-function test of the
 upload validator and runs in its own gate with nothing else up. They are the
 specification; if a change makes one fail, that is the change talking.
@@ -25,6 +25,7 @@ npm run verify:search     # other sites from the library's box, against a stand-
 npm run verify:helper     # the request token: what a script can do, and nothing else
 npm run verify:printer    # starting a print, against a stand-in printer that misbehaves
 npm run verify:operator   # the operator token: a tool acting on an admin's word, and no further
+npm run verify:camera     # the camera and the replays: who may watch, and nothing left reading
 npm run verify:settings   # the owner's settings page: env wins, fresh sign-in, audit
 npm run verify:api        # the JSON API, the OpenAPI document, the console
 npm run verify:passkey    # WebAuthn ceremonies in a real browser

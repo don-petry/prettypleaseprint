@@ -51,4 +51,5 @@ export const CLIENT_GROUPS = {
   libraryAdd: ["library.add", "library.fields"],
   libraryReplace: ["library.replace"],
   printing: ["printing.attach"],
+  watch: ["watch.live"],
 } as const;

@@ -138,6 +138,18 @@ Notable changes. Every entry names a released version; deployments pin
   Accepted, the only step back there is. The request token can do no more
   than before. Off unless set. One additive migration. See
   [A token for a printing tool](docs/deployment.md#a-token-for-a-printing-tool).
+- **Watching the printer, live and afterwards.** Set `CAMERA_URL` and
+  `CAMERA_STREAM` to a [go2rtc](https://github.com/AlexxIT/go2rtc) that has the
+  printer's camera, and members get a **Live** page with what is printing and how
+  long it has left. It has no sound. The camera is read only while somebody
+  watches, at most two views a person and six in all, and after ten minutes the
+  page asks whether they are still there. The owner can keep it to admins under
+  **Settings**. A tool with the operator token can also send in a short video of a
+  whole print. It is shown on the tickets that were on the plate and under
+  **Replays**, to whoever may open one of those tickets. Off unless set, and then
+  no page, route or policy changes. One additive migration; the previous image
+  runs on top of it. See
+  [Watching the printer](docs/deployment.md#watching-the-printer).
 - **A better file for a model that is already in the library.** An admin can
   replace an entry's file on its page, with one line on what changed. The entry
   keeps its number and its links, and its picture, size and surface notes come

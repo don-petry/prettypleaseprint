@@ -110,7 +110,7 @@ COMPOSE_FILES_NEEDED="docker-compose.prod.yml docker-compose.build.yml docker-co
 # The names docker-compose.prod.yml pins with container_name. They are why
 # only one stack can exist on a machine, whatever its project is called.
 # and docker-compose.test.yml adds the five stand-ins.
-STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-thingiverse-stub ppp-search-stub ppp-printer-stub ppp-oidc-stub"
+STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-thingiverse-stub ppp-search-stub ppp-printer-stub ppp-camera-stub ppp-oidc-stub"
 
 # What docker-compose.test.yml publishes on the host. APP_PORT,
 # MAILPIT_UI_PORT, PRINTABLES_STUB_PORT, THINGIVERSE_STUB_PORT, SEARCH_STUB_PORT, PRINTER_STUB_PORT and
@@ -118,12 +118,12 @@ STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-thin
 # nine are fixed.
 # PPP_FULLTEST_PORTS exists for this script's own tests, which have to run on
 # machines where 3000 is taken.
-PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030 4040 4050}"
+PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030 4040 4050 4061}"
 
 # In CI's order (the `verify` job of .github/workflows/ci.yml). A test pins
 # this list to that file, because the hand-rolled predecessor of this script
 # had quietly lost verify:catalog.
-SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:search verify:helper verify:printer verify:operator verify:settings verify:api verify:passkey probe:security"
+SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:search verify:helper verify:printer verify:operator verify:camera verify:settings verify:api verify:passkey probe:security"
 
 ENV_FILES=".env .env.backup .env.docker"
 

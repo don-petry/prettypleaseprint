@@ -62,6 +62,7 @@ const LENSES: Array<{ key: Lens; label: string; actions?: string[] }> = [
       "print.requested", "print.refused", "print.commanded", "print.started",
       "print.unknown", "print.called_off", "print.closed",
       "print.attached", "print.seen", "print.finished", "print.good", "print.failed", "print.cancelled",
+      "replay.attached", "replay.tickets", "replay.removed", "replay.refused",
       "story.returned",
       "operator.refused",
     ],
@@ -220,10 +221,10 @@ export default async function AuditPage({
 
 /** The few fields worth showing inline; the rest stay in the database. */
 function Detail({ detail, t }: { detail: Record<string, unknown>; t: SettingsTranslator }) {
-  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role", "version", "note", "via"];
+  const interesting = ["reason", "title", "for", "filename", "format", "dims", "role", "version", "tickets", "note", "via"];
   const shown = interesting
     .filter((k) => detail[k] != null)
-    .map((k) => `${k}: ${String(detail[k])}`);
+    .map((k) => `${k}: ${[detail[k]].flat().join(", ")}`);
   const changes = detail.changes;
   const hasChanges = changes != null && typeof changes === "object" && !Array.isArray(changes);
   if (shown.length === 0 && !hasChanges) return null;
@@ -272,7 +273,7 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
         : `“${String(value)}”`;
   const label = (field: string): string =>
     field === "passkeyRpName" || field === "mailFromName" || field === "importSources" || field === "defaultLocale" ||
-    field === "buildVolume" || field === "resinTiming" || field === "resinCost"
+    field === "buildVolume" || field === "resinTiming" || field === "resinCost" || field === "cameraAdminsOnly"
       ? t(`fields.${field}`)
       : field;
   return (
@@ -280,7 +281,8 @@ function SettingsChanges({ changes, t }: { changes: Record<string, unknown>; t: 
       {Object.entries(changes).map(([field, raw]) => {
         const change = (raw ?? {}) as { from?: unknown; to?: unknown; cleared?: unknown };
         const value = field === "defaultLocale" ? language : field === "buildVolume" ? volume
-          : field === "resinTiming" || field === "resinCost" ? resin : show;
+          : field === "resinTiming" || field === "resinCost" ? resin
+          : field === "cameraAdminsOnly" ? (on: unknown) => t(on ? "yes" : "no") : show;
         return (
           <span key={field} className="block">
             {t("change", { field: label(field), from: value(change.from), to: value(change.to) })}

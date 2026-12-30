@@ -23,6 +23,7 @@ import { isBuildPhase } from "@/lib/runtime";
 import { enabledSources } from "@/lib/import-source";
 import { searchSources } from "@/lib/search-source";
 import { printerAddress } from "@/lib/printer-address";
+import { checkCameraSettings } from "@/lib/camera-source";
 import { operatorToken } from "@/lib/operator-token";
 import { requestToken } from "@/lib/request-token";
 import { DEFAULT_PRODUCT_NAME, effectiveSettings } from "@/lib/settings";
@@ -87,6 +88,8 @@ if (!isBuildPhase) operatorToken();
 // And for a PRINTER_ADDRESS that is more than a host, or not on a network of
 // one's own.
 if (!isBuildPhase) printerAddress();
+// And for a camera or a replay setting that does not say what it should.
+if (!isBuildPhase) checkCameraSettings();
 
 /**
  * How people sign in here — see `src/lib/auth-methods.ts`.

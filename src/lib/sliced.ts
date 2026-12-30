@@ -211,7 +211,7 @@ async function openUpload(by: Sender, storyId: number, { filename, size, modelSh
 }
 
 /** At most `SLICED_PIECE_BYTES` of a body, or a refusal as soon as there is more. */
-async function pieceFrom(request: Request): Promise<Buffer> {
+export async function pieceFrom(request: Request): Promise<Buffer> {
   const tooMuch = () => problem(413, `Send at most ${formatBytes(SLICED_PIECE_BYTES)} at a time.`);
   if (Number(request.headers.get("content-length") ?? 0) > SLICED_PIECE_BYTES) throw tooMuch();
   if (!request.body) throw problem(400, "That piece is empty.");
@@ -232,6 +232,12 @@ async function pieceFrom(request: Request): Promise<Buffer> {
   return Buffer.concat(parts, size);
 }
 
+export function offsetOf(request: Request): number {
+  const raw = new URL(request.url).searchParams.get("offset") ?? "";
+  if (!/^\d{1,10}$/.test(raw)) throw problem(400, "offset: say where this piece starts.");
+  return Number(raw);
+}
+
 /**
  * Takes the next piece. It must start where the last one ended. One that does
  * not is refused with `received`, which is also how a sender that lost an
@@ -239,9 +245,7 @@ async function pieceFrom(request: Request): Promise<Buffer> {
  */
 export async function takePiece(by: Sender, storyId: number, uploadId: string, request: Request) {
   assertMayAttach(by);
-  const rawOffset = new URL(request.url).searchParams.get("offset") ?? "";
-  if (!/^\d{1,10}$/.test(rawOffset)) throw problem(400, "offset: say where this piece starts.");
-  const offset = Number(rawOffset);
+  const offset = offsetOf(request);
   // Before the body is read: an unknown upload costs nobody eight megabytes.
   await uploadOr404(db, storyId, uploadId);
   const bytes = await pieceFrom(request);

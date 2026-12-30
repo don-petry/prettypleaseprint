@@ -58,6 +58,8 @@ const fresh = () => ({
   clockInMs: false,
   /** Print from its own screen when the file has arrived, or at a start. */
   touchAfterFile: false,
+  /** How long it has printed and will in all, in milliseconds. A printer that does not count says 0. */
+  ticks: 0, totalTicks: 0,
 });
 let s = fresh();
 let files = new Map();
@@ -74,7 +76,7 @@ const status = () => ({
   Status: {
     CurrentStatus: s.machine, ReleaseFilm: s.film, TempOfUVLED: 21.5, TimeLapseStatus: 0,
     PrintInfo: {
-      Status: s.printStatus, CurrentLayer: s.layer, TotalLayer: s.layers, CurrentTicks: 0, TotalTicks: 0,
+      Status: s.printStatus, CurrentLayer: s.layer, TotalLayer: s.layers, CurrentTicks: s.ticks, TotalTicks: s.totalTicks,
       ErrorNumber: s.error, Filename: s.filename, TaskId: s.taskId,
     },
   },

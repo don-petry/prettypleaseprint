@@ -1202,6 +1202,67 @@ not failed yet, and the app says so: stop it at the printer first.
 To revoke the token, change or remove it and restart. The migration only adds a
 table and two columns, so the previous image runs on top of it.
 
+### Watching the printer
+
+Off by default. With a camera on the printer, people can watch it live, and see a
+print again from its first layer to its last:
+
+```sh
+CAMERA_URL="http://go2rtc:1984"
+CAMERA_STREAM="printer"
+```
+
+The app does not speak to cameras. [go2rtc](https://github.com/AlexxIT/go2rtc)
+does, and it turns whatever yours sends into video that a browser plays. Restart the
+app after setting these, and a wrong value stops it, by name. The app was tried with
+go2rtc 1.9.14.
+
+- **go2rtc has to be reachable for the app and should not be for anybody else.** It
+  has no accounts of its own unless you give it a password, and whoever reaches it
+  can change what it does. Put both on one network that nothing else is on. If it has
+  a name and password, write them in the address:
+  `http://name:secret@go2rtc:1984`. The address is in no page, answer or error;
+  the server's own log may have it.
+- **The camera has to send H.264.** That is what every browser plays, and a camera
+  that sends something else has to be converted in go2rtc, at a cost in processor
+  time. Sound is never asked for, and video with a sound track is not passed on.
+- **Nothing is read while nobody watches.** Each person watching is one connection to
+  go2rtc, which closes with their page, also when it is hidden behind another tab.
+  Two views a person and six in all are the limit. After `CAMERA_VIEW_MINUTES`, ten
+  unless you say so, the page asks whether they are still there. Whatever else reads
+  the camera, a recorder for example, goes on as before.
+- **A browser that cannot play the video gets a picture every two seconds.** So does
+  one whose video does not start.
+- **Everybody who is signed in can watch**, whatever is printing. A camera sees more
+  than a print: look at what is in its picture. To keep it to admins, use **Settings**
+  or `CAMERA_ADMINS_ONLY=true`. Somebody who is suspended or signs out stops seeing it
+  within about ten seconds.
+- **It is video, and leaves your network at the camera's own rate** for each person
+  watching. A camera at 2 Mbit/s with three people watching takes 6 Mbit/s of upload.
+  Behind Cloudflare, read [its terms on video](#cloudflare-and-video) first.
+
+Next to the picture is what is printing, if `PRINTER_ADDRESS` is set, and with a link
+for those who may open that ticket. For everybody else it says that something is.
+
+**Replays** are short videos of a whole print. The app does not make them: whatever
+records your camera does, and a tool sends each in with
+[the operator token](#a-token-for-a-printing-tool), saying which tickets were on the
+plate. [The API](api.md#sending-a-replay) has how. It takes an MP4 with H.264 and no
+sound, of up to 512 MB.
+
+- **Whoever may open one of those tickets may watch**, and nobody else. They are told
+  of their own tickets only, though they see the whole plate in the video.
+- One is kept for `REPLAY_KEEP_DAYS`, 90 unless you say so. All of them together take
+  up to `REPLAY_MAX_GB`, 20 unless you say so, and at that point new ones are refused
+  until old ones are past their time.
+- The app has no timer. One past its time is shown to nobody from then on, and its
+  file goes the next time one is sent or somebody opens **Replays**. With
+  `CAMERA_URL` taken out again nobody can do either, so the files stay: remove
+  the replays first if you want them gone.
+
+The migration only adds two tables and a column, so the previous image runs on top
+of it. It shows no replays and leaves their files alone.
+
 ### The owner's settings
 
 A few things are not worth an edit to `.env.docker` and a restart, so the
@@ -1215,7 +1276,9 @@ owner changes them in the app, under **Settings** (`/admin/settings`):
   ([`BUILD_VOLUME`](#the-size-of-the-printer)),
 - how long resin takes and what it costs, so a resin ticket can show rough
   estimates ([`RESIN_TIMING` and `RESIN_COST`](#estimates-for-resin)),
-- whether people can import from a link (`IMPORT_SOURCES`).
+- whether people can import from a link (`IMPORT_SOURCES`),
+- whether the camera's live view is for admins only (`CAMERA_ADMINS_ONLY`), where
+  there is [a camera](#watching-the-printer).
 
 A change applies to the next request. Saving asks the owner to confirm who
 they are if their sign-in is more than five minutes old, and writes a
@@ -1359,7 +1422,7 @@ image.
 ### What to back up
 
 Everything is under `DATA_ROOT`: `db/` (Postgres) and `uploads/` (the uploaded
-files). A ZFS snapshot of the dataset captures both. `.env.docker` holds the
+files, and replays of prints). A ZFS snapshot of the dataset captures both. `.env.docker` holds the
 secrets and is not in the repo — keep it somewhere you will still have it after
 a rebuild, because losing `BETTER_AUTH_SECRET` invalidates every session and
 losing `DB_PASSWORD` locks you out of the database.
@@ -1502,6 +1565,15 @@ cap today. There is no setting below Enterprise that raises it. On a Free plan
 the effective ceiling is 100 MB, not 250 MB, and `MAX_REQUEST_BYTES` cannot
 change that — so either say 100 MB to the people uploading, or move the upload
 path off the proxied hostname.
+
+### Cloudflare and video
+
+[Watching the printer](#watching-the-printer) sends video through the tunnel.
+Cloudflare's [terms](https://www.cloudflare.com/service-specific-terms-application-services/)
+say that below an Enterprise plan it may limit your use of its network if you serve
+video through it without one of its paid products for that. Read them, and decide.
+Few people watching for a few minutes is not much video, but whether it is too
+much is Cloudflare's to say. The app marks all of it as not to be cached.
 
 ### How it fails, and where to look
 

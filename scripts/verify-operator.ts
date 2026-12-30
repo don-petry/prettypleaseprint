@@ -99,7 +99,7 @@ const starts = async () => (await printer("/_seen")).starts.length as number;
 async function probe(env: Record<string, string>) {
   const { stdout } = await promisify(execFile)(
     "node_modules/.bin/tsx", ["--import", "./scripts/_server-only.mjs", "scripts/operator-probe.ts"],
-    { encoding: "utf8", env: { ...process.env, REQUEST_TOKEN, PRINTER_ADDRESS: "127.0.0.1", ...env } as NodeJS.ProcessEnv },
+    { encoding: "utf8", env: { ...process.env, REQUEST_TOKEN, PRINTER_ADDRESS: "127.0.0.1", CAMERA_URL: "http://127.0.0.1:9", CAMERA_STREAM: "printer", ...env } as NodeJS.ProcessEnv },
   );
   return JSON.parse(/^PROBE (.*)$/m.exec(stdout)?.[1] ?? "null") as
     { refused: string | null; answers: Record<string, number>; said: Record<string, string>; documented: string[] };
@@ -187,7 +187,7 @@ async function main() {
   section("off unless it is set, and set properly");
   const off = await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: TOKEN });
   check("with no OPERATOR_TOKEN every endpoint is a 404, token or not",
-        Object.keys(off.answers).length === 16 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+        Object.keys(off.answers).length === 20 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("an empty one does not match an empty header",
         Object.values((await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: "" })).answers).every((s) => s === 404));
   check("and the API document does not mention any", off.documented.length === 0, off.documented.join(" "));
@@ -200,19 +200,24 @@ async function main() {
   check("and one with a space in it", /OPERATOR_TOKEN contains/.test((await probe({ OPERATOR_TOKEN: `${TOKEN} x` })).refused ?? ""));
   const on = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: `${TOKEN}x` });
   check("with one, another is a 401 from all of them", on.refused === null && Object.values(on.answers).every((s) => s === 401), JSON.stringify(on.answers));
-  check("and the document has them", on.documented.length === 13, on.documented.join(" "));
+  check("and the document has them", on.documented.length === 15, on.documented.join(" "));
 
   // Nothing listens there. The first route is the one that is in nobody's name.
   const noDatabase = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, DATABASE_URL: "postgresql://nobody:nothing@127.0.0.1:9/none" }).catch(() => null);
   check("with the database gone every endpoint says so in the one shape for errors",
-        noDatabase !== null && Object.keys(noDatabase.answers).length === 16 && Object.values(noDatabase.answers).every((s) => s === 500) &&
+        noDatabase !== null && Object.keys(noDatabase.answers).length === 20 && Object.values(noDatabase.answers).every((s) => s === 500) &&
         Object.values(noDatabase.said).every((s) => s === '{"error":"Something went wrong at our end."}'), JSON.stringify(noDatabase?.said));
 
-  const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "" });
+  const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "", CAMERA_URL: "" });
   const without = Object.entries(printerless.answers).filter(([, status]) => status !== 404).map(([route]) => route).sort();
   check("without a printer all but the first three are a 404, whatever was sent",
         without.join() === "GET [id]/route.ts,GET admins/route.ts,POST [id]/approve/route.ts".replaceAll("[id]", "requests/[id]").split(",").sort().join() &&
         printerless.documented.length === 3, `${without.join(" ")} ${printerless.documented.join(" ")}`);
+
+  const cameraless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, CAMERA_URL: "" });
+  const gone = Object.entries(cameraless.answers).filter(([, status]) => status === 404).map(([route]) => route);
+  check("and without a camera the four for replays",
+        gone.length === 4 && gone.every((route) => route.includes(" replays/")) && cameraless.documented.length === 13, gone.join(" "));
 
   // ------------------------------------------------------------------
   section("which token opens what");

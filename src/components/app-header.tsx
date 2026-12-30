@@ -3,6 +3,8 @@ import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 
 import type en from "../../messages/en.json";
+import { mayWatch } from "@/lib/camera";
+import { cameraConfigured } from "@/lib/camera-source";
 import { db } from "@/lib/db";
 import type { Actor } from "@/lib/scope";
 import { relativeTime } from "@/lib/catalog";
@@ -58,6 +60,17 @@ const NAV: Record<Actor["role"], Array<{ key: NavKey; href: string }>> = {
  */
 type NavKey = keyof typeof en.header.nav;
 
+/** The camera and its replays, after the library: only where there is one, and the live view only for who may watch. */
+async function navFor(user: Actor): Promise<Array<{ key: NavKey; href: string }>> {
+  if (!cameraConfigured()) return NAV[user.role];
+  const at = NAV[user.role].findIndex((item) => item.key === "library") + 1;
+  const camera = [
+    ...(await mayWatch(user) ? [{ key: "watch" as const, href: "/watch" }] : []),
+    { key: "replays" as const, href: "/replays" },
+  ];
+  return NAV[user.role].toSpliced(at, 0, ...camera);
+}
+
 export async function AppHeader({
   user,
   active,
@@ -65,7 +78,7 @@ export async function AppHeader({
   user: Actor;
   active: string;
 }) {
-  const [notifications, passkeyCount, t, clientMessages, timeVoice] = await Promise.all([
+  const [notifications, passkeyCount, t, clientMessages, timeVoice, nav] = await Promise.all([
     db.notification.findMany({
       where: { recipientId: user.id },
       orderBy: { createdAt: "desc" },
@@ -75,6 +88,7 @@ export async function AppHeader({
     getTranslations("header"),
     getClientMessages(CLIENT_GROUPS.header),
     relativeTimeVoice(),
+    navFor(user),
   ]);
 
   // `text` is written once, in English, when the notification is created; it
@@ -129,7 +143,7 @@ export async function AppHeader({
             </div>
 
             <nav className="mt-[11px] flex flex-wrap items-center gap-[6px]">
-              {NAV[user.role].map((item) => {
+              {nav.map((item) => {
                 const current = item.href === active;
                 return (
                   <Link

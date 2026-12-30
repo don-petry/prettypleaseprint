@@ -168,3 +168,10 @@ export const SLICED_PIECE_BYTES = 8 * 1024 * 1024;
 
 /** What all of them together may take on the disk. */
 export const MAX_SLICED_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
+
+/**
+ * A replay of a print (src/lib/replays.ts), sent in pieces of the same size. A
+ * few minutes of video are some tens of megabytes. What all of them together may
+ * take is REPLAY_MAX_GB.
+ */
+export const MAX_REPLAY_BYTES = 512 * 1024 * 1024;

@@ -149,6 +149,8 @@ async function letGo(tx: Prisma.TransactionClient, job: PrintJob, storyId: numbe
     }
   }
   await tx.printJob.delete({ where: { id: job.id } });
+  // It was never that ticket's print, so its replay is not theirs to see.
+  if (elsewhere !== null) await tx.printReplayTicket.deleteMany({ where: { storyId: elsewhere, replay: { taskId: job.taskId } } });
   return elsewhere;
 }
 

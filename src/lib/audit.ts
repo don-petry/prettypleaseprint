@@ -93,6 +93,11 @@ export type AuditAction =
   | "print.failed"
   | "print.cancelled"
   | "operator.refused"
+  // replays of prints: sent, given to other tickets, taken away
+  | "replay.attached"
+  | "replay.tickets"
+  | "replay.removed"
+  | "replay.refused"
   // benefits (the owner-managed tip catalogue)
   | "benefit.created"
   | "benefit.updated"
