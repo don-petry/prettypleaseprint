@@ -131,7 +131,9 @@ Notable changes. Every entry names a released version; deployments pin
   approve a request, attach a sliced file, pass on that the plate is clear, start
   the print and follow it. The rules are the browser's, asking twice starts
   nothing twice, and the audit log has the admin and the token. It can also attach
-  a print that was sent to the printer from elsewhere. A ticket moves to Printing
+  a print that was sent to the printer from elsewhere, with one request on the
+  plate or several: they move to Printing together on one look at the plate, and
+  each then has its own result. A ticket moves to Printing
   or Delivery only when the printer says so of that file. **Done takes an admin's
   word that the print came out right**, because a printer reports a failed one as
   complete too. A print recorded as failed or cancelled takes its ticket back to

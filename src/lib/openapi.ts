@@ -14,7 +14,7 @@ import { NOTIFICATION_LIMIT_MAX } from "@/lib/notifications";
 import { printerConfigured } from "@/lib/printer-address";
 import { ON_BEHALF_OF_HEADER } from "@/lib/operator";
 import { OPERATOR_TOKEN_HEADER, operatorToken } from "@/lib/operator-token";
-import { PrintJobSchema, PrintGoodSchema, PrintNoteSchema } from "@/lib/print-job";
+import { PrintJobSchema, PrintGoodSchema, PrintNoteSchema, PrintPlateSchema } from "@/lib/print-job";
 import { REQUEST_TOKEN_HEADER, requestToken } from "@/lib/request-token";
 
 /**
@@ -933,27 +933,48 @@ function attachPaths(base: string, common: Record<string, unknown>, errors: Reco
   };
 }
 
+const JOB_STATE = {
+  type: "string",
+  enum: ["attached", "printing", "finished", "failed", "cancelled"],
+  description:
+    "`printing` and `finished` are what the printer reported. `finished` means that it completed its last " +
+    "layer, which it reports for a print that failed as well. `failed` and `cancelled` are a person's word.",
+};
+const JOB_NOTE = { type: ["string", "null"], description: "Why it failed or was cancelled." };
+const PRINT_PROPERTIES = {
+  filename: { type: "string" },
+  taskId: { type: "string" },
+  sha256: { ...DIGEST, description: "Of the sliced file, as it was given. The printer does not confirm it." },
+  about: { type: "object", description: "Layers, exposure, and what else was said of the slice." },
+  by: { type: "string" },
+  lastLayer: { type: ["integer", "null"] },
+  at: { type: "string", format: "date-time" },
+  printingAt: { type: ["string", "null"], format: "date-time", description: "The same for everything on the plate." },
+  plate: {
+    type: "array",
+    description: "Every request on the plate, this one included, each with its own state.",
+    items: {
+      type: "object",
+      properties: {
+        request: { type: "integer" },
+        ref: { type: "string" },
+        modelSha256: DIGEST,
+        copies: { type: ["integer", "null"], description: "Null when nobody said." },
+        state: { ...JOB_STATE, enum: [...JOB_STATE.enum, "replaced"] },
+        note: JOB_NOTE,
+      },
+    },
+  },
+};
+const PRINT_SCHEMA = { type: "object", properties: PRINT_PROPERTIES };
 const JOB_SCHEMA = {
   type: ["object", "null"],
   description: "The ticket's latest print at the printer: one that was sent from outside the site, or how one that was started here ended. Null once another start is under way or prints.",
   properties: {
-    state: {
-      type: "string",
-      enum: ["attached", "printing", "finished", "failed", "cancelled"],
-      description:
-        "`printing` and `finished` are what the printer reported. `finished` means that it completed its last " +
-        "layer, which it reports for a print that failed as well. `failed` and `cancelled` are a person's word.",
-    },
-    filename: { type: "string" },
-    taskId: { type: "string" },
+    ...PRINT_PROPERTIES,
+    state: JOB_STATE,
     modelSha256: DIGEST,
-    sha256: { ...DIGEST, description: "Of the sliced file, as it was given. The printer does not confirm it." },
-    about: { type: "object", description: "Layers, exposure, and what else was said of the slice." },
-    by: { type: "string" },
-    lastLayer: { type: ["integer", "null"] },
-    note: { type: ["string", "null"], description: "Why it failed or was cancelled." },
-    at: { type: "string", format: "date-time" },
-    printingAt: { type: ["string", "null"], format: "date-time" },
+    note: JOB_NOTE,
     endedAt: { type: ["string", "null"], format: "date-time" },
   },
 };
@@ -1283,6 +1304,22 @@ function operatorPaths(printer: boolean) {
         },
       },
     },
+    "/api/operator/prints": {
+      post: {
+        ...common,
+        summary: "Attach a print that was sent from outside the site, with every request on its plate",
+        description:
+          "As `POST …/requests/{id}/job`, for a plate that holds pieces of several requests. All of them are attached or none, " +
+          "and each has to take a print by itself. `job/printing` for any one of them then moves them all together. After that " +
+          "each has `job/finished`, `job/done` and `job/ended` of its own. A plate is out of date, and moves nothing, once " +
+          "one of its requests has another file, was withdrawn, declined or flagged, or was attached to another print.",
+        requestBody: body(jsonSchema(PrintPlateSchema)),
+        responses: {
+          "201": json("Attached.", { type: "object", properties: { print: PRINT_SCHEMA } }),
+          "400": errorResponse("A field did not parse, or a request is named twice."), ...refusal, ...errors,
+        },
+      },
+    },
     [`${base}/job`]: {
       post: {
         ...common,
@@ -1300,10 +1337,11 @@ function operatorPaths(printer: boolean) {
     [`${base}/job/printing`]: {
       post: {
         ...common,
-        summary: "Move the ticket to Printing, if the printer is printing it",
+        summary: "Move the ticket to Printing, and all others on its plate, if the printer is printing it",
         description:
           "The app asks the printer. It has to be printing that file under that task, as the first print since a live " +
-          "\"plate clear\", which this spends.",
+          "\"plate clear\", which this spends. One look covers the whole plate: every ticket on it moves, or none does. " +
+          "`moved` is about this ticket.",
         parameters: [storyIdParam],
         requestBody: task,
         responses: { "200": json("It is.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
@@ -1316,7 +1354,7 @@ function operatorPaths(printer: boolean) {
         description:
           "The app asks the printer. It has to say that this task, of that file, completed at its last layer. Works for " +
           "a print started from the site too. **It means that the printer finished, not that the print is good**, so it " +
-          "goes no further than this.",
+          "goes no further than this. Only this ticket moves, whatever else was on the plate.",
         parameters: [storyIdParam],
         requestBody: task,
         responses: { "200": json("It did.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), ...refusal, ...errors },
@@ -1342,7 +1380,7 @@ function operatorPaths(printer: boolean) {
         description:
           "A person's word, also for one that the printer called complete. From `Printing` or `Delivery`, and the only step " +
           "back there is. The next try needs a look at the plate of its own. Refused while the printer is printing it or has " +
-          "it paused. The requester is told, without the reason.",
+          "it paused. The requester is told, without the reason. Others on the same plate stay as they are.",
         parameters: [storyIdParam],
         requestBody: body(jsonSchema(PrintNoteSchema)),
         responses: { "200": json("Noted.", { type: "object", properties: { job: JOB_SCHEMA, moved } }), "400": errorResponse("A field did not parse."), ...refusal, ...errors },

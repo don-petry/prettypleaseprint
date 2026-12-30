@@ -629,7 +629,10 @@ export async function withdrawStory(actor: Actor, id: number) {
       throw problem(409, `${ref} is being started on the printer. Ask ${await printerName()} instead.`);
     }
     const files = await tx.slicedFile.findMany({ where: { storyId: story.id, removedAt: null }, select: { storageKey: true } });
+    const prints = await tx.printJobTicket.findMany({ where: { storyId: story.id }, select: { jobId: true } });
     await tx.story.delete({ where: { id: story.id } });
+    // One that others share stays, as theirs.
+    await tx.printJob.deleteMany({ where: { id: { in: prints.map((p) => p.jobId) }, tickets: { none: {} } } });
     return files;
   });
   await Promise.all(sliced.map((file) => discardSliced(file.storageKey)));

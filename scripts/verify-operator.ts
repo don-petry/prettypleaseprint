@@ -118,6 +118,7 @@ async function main() {
   await db.auditEvent.deleteMany();
   await db.notification.deleteMany();
   await db.story.deleteMany();
+  await db.printJob.deleteMany();
   await db.printerConfirmation.deleteMany();
   await db.session.deleteMany();
   await db.invite.deleteMany();
@@ -175,6 +176,8 @@ async function main() {
       await pause(300);
     }
   }
+  /** What is on record under a task: a line for each ticket on its plate. */
+  const of = async (taskId: string) => (await db.printJobTicket.findMany({ where: { job: { taskId } }, include: { job: true } })).map((line) => ({ ...line.job, ...line }));
   const live = () => db.printerConfirmation.count({ where: { spentAt: null, cancelledAt: null } });
   async function fresh() {
     await db.printJob.deleteMany();
@@ -187,7 +190,7 @@ async function main() {
   section("off unless it is set, and set properly");
   const off = await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: TOKEN });
   check("with no OPERATOR_TOKEN every endpoint is a 404, token or not",
-        Object.keys(off.answers).length === 16 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
+        Object.keys(off.answers).length === 17 && Object.values(off.answers).every((s) => s === 404), JSON.stringify(off));
   check("an empty one does not match an empty header",
         Object.values((await probe({ OPERATOR_TOKEN: "", PROBE_SENDS: "" })).answers).every((s) => s === 404));
   check("and the API document does not mention any", off.documented.length === 0, off.documented.join(" "));
@@ -200,12 +203,12 @@ async function main() {
   check("and one with a space in it", /OPERATOR_TOKEN contains/.test((await probe({ OPERATOR_TOKEN: `${TOKEN} x` })).refused ?? ""));
   const on = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: `${TOKEN}x` });
   check("with one, another is a 401 from all of them", on.refused === null && Object.values(on.answers).every((s) => s === 401), JSON.stringify(on.answers));
-  check("and the document has them", on.documented.length === 13, on.documented.join(" "));
+  check("and the document has them", on.documented.length === 14, on.documented.join(" "));
 
   // Nothing listens there. The first route is the one that is in nobody's name.
   const noDatabase = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, DATABASE_URL: "postgresql://nobody:nothing@127.0.0.1:9/none" }).catch(() => null);
   check("with the database gone every endpoint says so in the one shape for errors",
-        noDatabase !== null && Object.keys(noDatabase.answers).length === 16 && Object.values(noDatabase.answers).every((s) => s === 500) &&
+        noDatabase !== null && Object.keys(noDatabase.answers).length === 17 && Object.values(noDatabase.answers).every((s) => s === 500) &&
         Object.values(noDatabase.said).every((s) => s === '{"error":"Something went wrong at our end."}'), JSON.stringify(noDatabase?.said));
 
   const printerless = await probe({ OPERATOR_TOKEN: TOKEN, PROBE_SENDS: TOKEN, PRINTER_ADDRESS: "" });
@@ -227,6 +230,7 @@ async function main() {
     ["POST", `${here}/job`, {}], ["POST", `${here}/job/printing`, { taskId: "x" }], ["POST", `${here}/job/finished`, { taskId: "x" }],
     ["POST", `${here}/job/done`, { taskId: "x", cameOutRight: true }],
     ["POST", `${here}/job/ended`, { taskId: "x", outcome: "failed", reason: "It fell off" }],
+    ["POST", "prints", {}],
   ];
   const everywhere = (headers: Record<string, string>) =>
     Promise.all(steps.map(([m, p, b]) => send(m, `/api/operator/${p}`, b, { "x-on-behalf-of": admin.id, ...headers })));
@@ -706,7 +710,7 @@ async function main() {
     for (const outcome of ["failed", "cancelled"]) {
       const r = await ended(ext.id, paused, outcome, "The plate looked empty in the picture");
       check(`nor while ${what}: not ${outcome}`, r.status === 409 && /paused/.test(r.body.error) && (await statusOf(ext.id)) === "Printing" &&
-            (await db.printJob.findUniqueOrThrow({ where: { taskId: paused } })).state === "printing", r.text);
+            (await of(paused))[0]?.state === "printing", r.text);
     }
     await set({ printStatus: 3, machine: [1], error: 0 });
   }
@@ -740,7 +744,7 @@ async function main() {
   const halfway = await ended(ext.id, paused, "failed", "Came off the plate at layer 12").finally(() =>
     db.$executeRawUnsafe(`DROP FUNCTION no_return() CASCADE`));
   check("without its row in the trail nothing of it happens", halfway.status === 500 && (await statusOf(ext.id)) === "Printing" &&
-        (await db.printJob.findUniqueOrThrow({ where: { taskId: paused } })).state === "printing" && (await trail("print.failed", storyRef(ext.id))).length === 0 &&
+        (await of(paused))[0]?.state === "printing" && (await trail("print.failed", storyRef(ext.id))).length === 0 &&
         (await back(ext.id)) === 0, halfway.text);
 
   /** Asks, and while that waits for the ticket something changes. */
@@ -895,7 +899,6 @@ async function main() {
   await fresh();
   const [wrong, meant] = [await ticket("Left bracket"), await ticket("Right bracket")];
   const put = (t: { id: number; model: string }, taskId: string, more: object = {}) => job(t.id, { ...slice, modelSha256: t.model, taskId, ...more });
-  const of = (taskId: string) => db.printJob.findMany({ where: { taskId } });
   await put(wrong, "task-a");
   await put(wrong, "task-b");
   const returned = await put(wrong, "task-a");
@@ -931,7 +934,7 @@ async function main() {
   const byHandThen = await meanwhile(wrong.id, () => put(meant, "task-d"), (tx) => tx.story.update({ where: { id: wrong.id }, data: { status: "Printing" } }));
   check("nor from one that is being moved on at that moment", byHandThen.status === 409 && (await of("task-d"))[0]?.storyId === wrong.id, byHandThen.text);
   await db.story.update({ where: { id: wrong.id }, data: { status: "Accepted" } });
-  const goneThen = await meanwhile(wrong.id, () => put(meant, "task-d"), (tx) => tx.printJob.update({ where: { taskId: "task-d" }, data: { storyId: other.id } }));
+  const goneThen = await meanwhile(wrong.id, () => put(meant, "task-d"), (tx) => tx.printJobTicket.updateMany({ where: { job: { taskId: "task-d" } }, data: { storyId: other.id } }));
   check("nor when it went to a third one meanwhile", goneThen.status === 409 && /same moment/.test(goneThen.body.error) && (await of("task-d"))[0]?.storyId === other.id, goneThen.text);
 
   await ready();
@@ -977,7 +980,7 @@ async function main() {
   const shown = (await ruben.send("GET", `/story/${both.id}`)).text;
   check("the ticket shows the print that is on, and the other is out of the way", now.start.state === "printing" && now.job === null &&
         /data-print-panel="printing"/.test(shown) && !shown.includes("data-print-job") &&
-        (await db.printJob.findUniqueOrThrow({ where: { taskId: "sent-elsewhere" } })).state === "replaced", JSON.stringify(now));
+        (await of("sent-elsewhere"))[0]?.state === "replaced", JSON.stringify(now));
 
   // ------------------------------------------------------------------
   section("a print started here, and attached to another ticket by mistake");
@@ -999,7 +1002,8 @@ async function main() {
   check("  once the start knows its print, the mistaken record is gone", cleared.body.start.taskId === theirs && (await of(theirs)).length === 0, JSON.stringify(await of(theirs)));
   // As if it had been written at that very moment.
   if ((await of(theirs)).length === 0) await db.printJob.create({ data: {
-    storyId: astray.id, taskId: theirs, filename: "x.goo", modelSha256: astray.model, sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x",
+    taskId: theirs, filename: "x.goo", sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x",
+    tickets: { create: { storyId: astray.id, modelSha256: astray.model } },
   } });
   await printer("/_end", { printStatus: 8, taskStatus: 3, layer: 2 });
   const settled = await ended(both.id, theirs, "failed", "Came off the plate");
@@ -1007,13 +1011,168 @@ async function main() {
         (await of(theirs)).map((j) => `${j.storyId} ${j.state}`).join() === `${both.id} failed` && (await statusOf(astray.id)) === "Accepted", settled.text);
 
   // ------------------------------------------------------------------
+  section("one plate, several requests");
+  {
+    type On = { id: number; model: string };
+    const onPlate = (on: On[], copies = 1) => on.map((t) => ({ request: t.id, modelSha256: t.model, copies }));
+    const { modelSha256: _own, ...sheet } = { ...slice, filename: "plate.goo" };
+    const plate = (on: On[], taskId: string, more: object = {}) => tool("POST", "prints", { ...sheet, taskId, plate: onPlate(on), ...more });
+    const jobOf = async (id: number) => (await tool("GET", `requests/${id}/print`)).body?.job;
+    const statuses = async (on: On[]) => (await Promise.all(on.map((t) => statusOf(t.id)))).join(" ");
+    const isOut = (on: On[], taskId: string) => Promise.all(on.map(async (t) => { const j = await jobOf(t.id); return j?.taskId === taskId && j.state === "attached"; })).then((is) => is.every((yes) => !yes));
+    const five: On[] = [];
+    for (const name of ["Peg one", "Peg two", "Peg three", "Peg four", "Peg five"]) five.push(await ticket(name));
+    const [one, two, three, four] = five as [On, On, On, On, On];
+    const anew = async () => {
+      await fresh();
+      await db.story.updateMany({ where: { id: { in: five.map((t) => t.id) } }, data: { status: "Accepted", flagged: false } });
+    };
+
+    await anew();
+    const shapes = await Promise.all([[], undefined, onPlate(five, 0), onPlate(five, 1.5), onPlate(five).map(({ copies: _, ...rest }) => rest),
+      onPlate(five).map((t) => ({ ...t, status: "Printing" })), Array.from({ length: 51 }, (_, i) => ({ request: i + 1, modelSha256: one.model, copies: 1 }))]
+      .map((p) => tool("POST", "prints", { ...sheet, taskId: "p", plate: p })));
+    check("a plate that is empty, too long, or has a line that is not whole is refused", all(shapes, 400), codes(shapes));
+    const twice = await plate([one, two, one], "p");
+    check("and one that names a ticket twice, by its number", twice.status === 400 && twice.body.error.includes(storyRef(one.id)), twice.text);
+    check("  nothing of them is on record", (await db.printJob.count()) === 0);
+    const strange = await plate([one, { ...two, model: "0".repeat(64) }], "p");
+    check("one ticket's file is another: none is attached, and it says which", strange.status === 409 && strange.body.error.includes(storyRef(two.id)) && !strange.body.error.includes(storyRef(one.id)) &&
+          (await db.printJob.count()) === 0, strange.text);
+    check("  with a row in the trail for each of them", (await trail("print.refused", storyRef(one.id))).length === 1 && (await trail("print.refused", storyRef(two.id))).length === 1);
+    check("a ticket that is not there", (await plate([one, { id: 2_000_000_000, model: one.model }], "p")).status === 404 && (await db.printJob.count()) === 0);
+    for (const [what, change] of Object.entries({ "not accepted yet": { status: "Requested" }, "declined": { status: "Declined" }, "done": { status: "Done" }, "flagged": { flagged: true } })) {
+      await anew();
+      await db.story.update({ where: { id: three.id }, data: change as object });
+      const r = await plate(five, "p");
+      check(`one of them ${what}: none is attached`, r.status === 409 && r.body.error.includes(storyRef(three.id)) && (await db.printJob.count()) === 0, r.text);
+    }
+
+    await anew();
+    const put5 = await plate(five, "p", { plate: onPlate(five, 2) });
+    check("five are attached to one print, each with its file and copies, and none moves", put5.status === 201 && put5.body.print.taskId === "p" && put5.body.print.plate.length === 5 &&
+          five.every((t) => put5.body.print.plate.some((l: { request: number; modelSha256: string; copies: number; state: string }) =>
+            l.request === t.id && l.modelSha256 === t.model && l.copies === 2 && l.state === "attached")) &&
+          (await db.printJob.count()) === 1 && /^(Accepted ?){5}$/.test(await statuses(five)) && (await printer("/_seen")).connections === 0, put5.text);
+    check("  with a row in the trail for each, which names the others", (await Promise.all(five.map((t) => trail("print.attached", storyRef(t.id))))).every((rows) =>
+          rows.length === 1 && via(rows[0]) === BY && five.every((t) => JSON.stringify(rows[0]!.detail).includes(storyRef(t.id)))));
+    const seenFrom = await jobOf(two.id);
+    check("  and each ticket shows the print and who shares it", seenFrom?.state === "attached" && seenFrom.modelSha256 === two.model && seenFrom.plate?.length === 5, JSON.stringify(seenFrom));
+    const lostAnswer = await plate([...five].reverse(), "p", { plate: onPlate([...five].reverse(), 2) });
+    check("asked again, in another order, it is the same one", lostAnswer.status === 201 && lostAnswer.body.print.at === put5.body.print.at &&
+          (await trail("print.attached", storyRef(one.id))).length === 1, lostAnswer.text);
+    const recount = await plate(five, "p", { plate: onPlate(five, 3) });
+    check("a wrong number of copies can be put right", recount.status === 201 && recount.body.print.plate.every((l: { copies: number }) => l.copies === 3) && (await db.printJob.count()) === 1, recount.text);
+
+    await anew();
+    const oneLook = await ready();
+    const whole = await outside(sheet.filename);
+    await plate(five, whole);
+    const calls = await Promise.all([seen(one.id, whole), seen(four.id, whole), seen(one.id, whole)]);
+    check("asked by two at once for two of its tickets: all five are Printing, once each", oneLook.status === 201 && all(calls, 200) && /^(Printing ?){5}$/.test(await statuses(five)) &&
+          (await Promise.all(five.map((t) => trail("story.status_changed", storyRef(t.id))))).every((rows) => rows.length === 1 && via(rows[0]) === BY), calls.map((r) => r.text).join("\n"));
+    check("  on one look at the plate, which is spent", (await live()) === 0 && (await db.printerConfirmation.count({ where: { spentAt: { not: null } } })) === 1);
+    check("  with a row for each that says whose look it was, and a word to who asked", (await Promise.all(five.map((t) => trail("print.seen", storyRef(t.id))))).every((rows) =>
+          rows.length === 1 && /Kwame/.test(JSON.stringify(rows[0]!.detail))) &&
+          (await db.notification.count({ where: { recipientId: ayla.id, storyId: { in: five.map((t) => t.id) }, text: { contains: "Printing" } } })) === 5);
+    check("  and the site sent no command to start", (await starts()) === 0);
+
+    const sixth = await ticket("Peg six");
+    const busy = await plate([sixth, two], "other");
+    check("a ticket that is on another running print keeps the whole new plate out", busy.status === 409 && busy.body.error.includes(storyRef(two.id)) && (await db.printJob.count()) === 1 &&
+          (await jobOf(sixth.id)) === null, busy.text);
+    check("nor can the running plate be given another list", (await plate([one, two], whole)).status === 409 && (await job(one.id, { ...sheet, modelSha256: one.model, taskId: whole })).status === 409 &&
+          (await jobOf(five[4]!.id)).plate.length === 5);
+
+    await printer("/_end");
+    const lift = await ended(two.id, whole, "failed", "Came off the plate");
+    check("one of them failed: it alone goes back to Accepted", lift.status === 200 && lift.body.moved?.to === "Accepted" && (await statuses(five)) === "Printing Accepted Printing Printing Printing", lift.text);
+    const rest = [one, three, four, five[4]!];
+    const through = await Promise.all(rest.map((t) => finished(t.id, whole)));
+    check("the other four go on to Delivery", all(through, 200) && (await statuses(five)) === "Delivery Accepted Delivery Delivery Delivery", through.map((r) => r.text).join("\n"));
+    check("  which the failed one does not", (await finished(two.id, whole)).status === 409 && (await done(two.id, whole)).status === 409 && (await statusOf(two.id)) === "Accepted");
+    const good4 = await Promise.all([one, three, four].map((t) => done(t.id, whole)));
+    check("and to Done, each on a person's word about that one", all(good4, 200) && (await statuses(five)) === "Done Accepted Done Done Delivery");
+    const lateOne = await ended(five[4]!.id, whole, "failed", "Cracked when it was washed");
+    check("  or back, when the printer called it complete and it was not", lateOne.status === 200 && (await statuses(five)) === "Done Accepted Done Done Accepted", lateOne.text);
+    const mixed = (await jobOf(one.id))?.plate ?? [];
+    const lineOf = (t: On) => mixed.find((l: { request: number }) => l.request === t.id);
+    check("the print has a result of its own for each", [one, three, four].every((t) => lineOf(t)?.state === "finished" && lineOf(t).note === null) &&
+          lineOf(two)?.state === "failed" && lineOf(two).note === "Came off the plate" && lineOf(five[4]!)?.note === "Cracked when it was washed", JSON.stringify(mixed));
+    await printer("/_age", { seconds: 3_600 });
+    await ready();
+    const nextTask = await outside("again.goo");
+    const retry = await plate([two, sixth], nextTask, { filename: "again.goo" });
+    const retried = await seen(sixth.id, nextTask);
+    check("the failed one goes on a new plate, with a look of its own", retry.status === 201 && retried.status === 200 && (await statusOf(two.id)) === "Printing" && (await statusOf(sixth.id)) === "Printing", `${retry.text} ${retried.text}`);
+
+    /** Attached and printing; then something happens to one of them before anybody asked. */
+    async function stale(what: string, words: RegExp, change: () => Promise<unknown>, left = [one, two, three]) {
+      await anew();
+      await ready();
+      const taskId = await outside(sheet.filename);
+      const on = await plate([one, two, three], taskId);
+      await change();
+      const r = await seen(one.id, taskId);
+      check(`${what}: the plate is out of date, and none of them moves`, on.status === 201 && r.status === 409 && words.test(r.body.error) && (await live()) === 1 &&
+            !/Printing/.test(await statuses(left)), `${on.text} ${r.text} ${await statuses(left)}`);
+      return taskId;
+    }
+    await stale("one is declined", /declined/, () => db.story.update({ where: { id: two.id }, data: { status: "Declined" } }));
+    await stale("one is flagged", /flagged/, () => db.story.update({ where: { id: two.id }, data: { flagged: true } }));
+    const { storageKey: was } = await db.story.findUniqueOrThrow({ where: { id: two.id }, select: { storageKey: true } });
+    const borrowed = await db.story.findUniqueOrThrow({ where: { id: other.id }, select: { storageKey: true } });
+    await stale("one has another file", /model has changed/, async () => {
+      await db.story.update({ where: { id: other.id }, data: { storageKey: "aside" } });
+      await db.story.update({ where: { id: two.id }, data: { storageKey: borrowed.storageKey } });
+    });
+    await db.story.update({ where: { id: two.id }, data: { storageKey: was } });
+    await db.story.update({ where: { id: other.id }, data: borrowed });
+    const moved3 = await stale("one was put on another print since", /replaced/, () => job(two.id, { ...slice, modelSha256: two.model, taskId: "on-its-own" }));
+    check("  of which its other tickets let go as well", await isOut([one, three], moved3) && (await jobOf(two.id))?.taskId === "on-its-own");
+    const short3 = await stale("one was withdrawn", /withdrawn/, () => aylaB.send("DELETE", `/api/stories/${two.id}`), [one, three]);
+    const without2 = await plate([one, three], short3);
+    check("  and attached again without it, it counts", without2.status === 201 && (await seen(three.id, short3)).status === 200 && (await statuses([one, three])) === "Printing Printing", without2.text);
+
+    const lone = await ticket("Peg eight");
+    await anew();
+    await job(lone.id, { ...slice, modelSha256: lone.model, taskId: "alone" });
+    await plate([one, lone], "shared");
+    const [aloneThen, onIt] = [await db.printJob.count({ where: { taskId: "alone" } }), (await of("shared")).length];
+    await aylaB.send("DELETE", `/api/stories/${lone.id}`);
+    check("a record that a withdrawn ticket had to itself goes with it, and one it shared stays", aloneThen === 1 && onIt === 2 &&
+          (await db.printJob.count({ where: { taskId: "alone" } })) === 0 && (await of("shared")).map((l) => l.storyId).join() === String(one.id));
+
+    const pair = [one, four];
+    const spare = await ticket("Peg seven");
+    await anew();
+    await ready();
+    const racing = await outside(sheet.filename);
+    await plate([...pair, spare], racing);
+    const pulled = await meanwhile(spare.id, () => seen(one.id, racing), (tx) => tx.story.delete({ where: { id: spare.id } }));
+    check("one is withdrawn while the printer is being asked: none moves", pulled.status === 409 && (await statuses(pair)) === "Accepted Accepted" && (await live()) === 1, pulled.text);
+    for (let i = 0; i < 6; i++) {
+      await anew();
+      await ready();
+      const t = await outside(sheet.filename);
+      await plate([one, three, four], t);
+      const both2 = await Promise.all([seen(one.id, t), plate([four, three], "beside"), seen(four.id, t), plate([three, four, one], "beside-too")]);
+      const at3 = await statuses([one, three, four]);
+      check(`seen printing while two others attach its tickets elsewhere (${i + 1}): all of it or none, and no answer is a fault`,
+            both2.every((r) => r.status < 500) && (at3 === "Printing Printing Printing" || at3 === "Accepted Accepted Accepted"), `${codes(both2)} ${at3} ${both2.map((r) => r.text).join("\n")}`);
+    }
+  }
+
+  // ------------------------------------------------------------------
   section("the database, by itself");
   const code = (p: Promise<unknown>) => p.then(() => "went through", (e: { code?: string; message: string }) => e.code ?? (/printJob_printing_has_confirmation/.test(e.message) ? "check" : e.message));
-  const bare = { storyId: other.id, filename: "x.goo", modelSha256: other.model, sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x" };
-  check("no print counts as printing without what it stands on", (await code(db.printJob.create({ data: { ...bare, taskId: "t1", state: "printing" } }))) === "check");
-  await db.printJob.create({ data: { ...bare, taskId: "t2" } });
-  check("one open print a ticket", (await code(db.printJob.create({ data: { ...bare, taskId: "t3" } }))) === "P2002");
-  check("and one record a task", (await code(db.printJob.create({ data: { ...bare, storyId: cancelled.id, taskId: "t2" } }))) === "P2002");
+  const bare = (id: number, taskId: string) => ({
+    taskId, filename: "x.goo", sha256: "c".repeat(64), about: {}, byId: admin.id, byName: "x", tickets: { create: { storyId: id, modelSha256: other.model } },
+  });
+  check("no print counts as printing without what it stands on", (await code(db.printJob.create({ data: { ...bare(other.id, "t1"), printingAt: new Date() } }))) === "check");
+  await db.printJob.create({ data: bare(other.id, "t2") });
+  check("one open print a ticket", (await code(db.printJob.create({ data: bare(other.id, "t3") }))) === "P2002");
+  check("and one record a task", (await code(db.printJob.create({ data: bare(cancelled.id, "t2") }))) === "P2002");
 
   // ------------------------------------------------------------------
   section("what must not be told");
@@ -1033,6 +1192,7 @@ async function main() {
   // ------------------------------------------------------------------
   section("teardown");
   await db.story.deleteMany();
+  await db.printJob.deleteMany();
   await db.printerConfirmation.deleteMany();
   await printer("/_reset");
   await db.user.deleteMany({ where: { id: { in: [second.id, left.id] } } });

@@ -300,7 +300,8 @@ inside.
 | `POST` | `/api/operator/printer/ready` | An admin looked at the printer: `{ "plateEmpty": true, "resinReady": true, "tankReady": true, "confirmedAt": "…" }`. All four, and it starts nothing. |
 | `POST` | `…/{id}/print` | Start that file: `{ "sha256": "…", "requestId": "…" }`. `202`, or `409` with why not. `GET` says how it goes; `start.taskId` is the printer's id for the print. |
 | `POST` | `…/{id}/job` | A print that was sent from outside the site: `filename` on the printer, `modelSha256`, `sha256`, `taskId`, `layers`, `exposureS`, and optionally `layerHeightMm`, `bottomExposureS`, `bottomLayers`, `printSeconds`, `volumeMl`. A record; the ticket does not move. |
-| `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it. `{ job, moved }`. |
+| `POST` | `/api/operator/prints` | The same for a plate that holds [several requests](#several-requests-on-one-plate). `{ print }`. |
+| `POST` | `…/{id}/job/printing` | `{ "taskId": "…" }`. Printing, if the printer is printing it, and with it everything else on its plate. `{ job, moved }`. |
 | `POST` | `…/{id}/job/finished` | `{ "taskId": "…" }`. `Printing` to `Delivery`, if the printer completed it. For a print started here too. `{ job, moved }`. |
 | `POST` | `…/{id}/job/done` | An admin saw the print and it came out right: `{ "taskId": "…", "cameOutRight": true }`. `Delivery` to `Done`. `{ job, moved }`. |
 | `POST` | `…/{id}/job/ended` | It failed or was cancelled: `{ "taskId": "…", "outcome": "failed", "reason": "Came off the plate" }`. Also after `job/finished`. `Printing` or `Delivery` back to `Accepted`. `{ job, moved }`. |
@@ -366,6 +367,35 @@ say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
   Every ten seconds or more is often enough.
 - **A field that is not in the table is `400`**, and so is one left out. Every
   refusal by a rule is on the audit log.
+
+#### Several requests on one plate
+
+Send the same fields as for `…/{id}/job`, with a `plate` in place of `modelSha256`:
+every request that has a piece on it, its model's digest, and how many copies.
+
+```bash
+say printer/ready '{"plateEmpty":true,"resinReady":true,"tankReady":true,"confirmedAt":"2026-01-31T09:30:00-06:00"}'
+# Send the file and start it. Once the printer has begun, under its own id for the print:
+say prints "{\"taskId\":\"$task\",\"filename\":\"plate.goo\",\"sha256\":\"$SHA\",\"layers\":1200,\"exposureS\":2.5,\"plate\":[
+  {\"request\":4,\"modelSha256\":\"$MODEL_4\",\"copies\":1},{\"request\":7,\"modelSha256\":\"$MODEL_7\",\"copies\":2}]}"
+say requests/4/job/printing "{\"taskId\":\"$task\"}"    # 4 and 7, both
+say requests/7/job/ended "{\"taskId\":\"$task\",\"outcome\":\"failed\",\"reason\":\"Came off the plate\"}"
+say requests/4/job/finished "{\"taskId\":\"$task\"}"
+say requests/4/job/done "{\"taskId\":\"$task\",\"cameOutRight\":true}"
+```
+
+- **They begin together.** `job/printing` for any one of them moves every one, on
+  one look at the plate, or none. Attaching is all or none as well. A refusal says
+  which ticket it is about, and is on the audit log for each.
+- **They end one by one.** `job/finished`, `job/done` and `job/ended` are about the
+  ticket in the path. `job.plate` in every answer has how the others stand.
+- **A plate goes out of date.** When one of its requests has another file, or was
+  withdrawn, declined or flagged, none of them moves. When one was attached to
+  another print, the whole plate lost its place. Attach the print again with those
+  that are left.
+- **A ticket is on a plate once**, with all its copies. The copies are kept as they
+  were given, and are not held against the quantity that was asked for.
+- The site's own **Start print** is for one ticket.
 
 A session can send a `requestId` as well, to `POST /api/stories/{id}/print`, with the
 same effect: a name used before gives the start it was used for, `202` while that is
