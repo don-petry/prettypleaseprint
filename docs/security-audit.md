@@ -1083,7 +1083,7 @@ do what an admin tells it to, a start included. Every row is asserted by
 | A ticket says Printing or Delivery and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
 | A failed print that the printer calls complete ends as Done | Done needs `cameOutRight: true` in the name of an admin, as a request of its own, with a row in the trail. |
 | It moves tickets back at will | One step back exists: to Accepted, with a print of that ticket recorded as failed or cancelled, in one transaction, with a row of its own and a message to the requester. Refused while the printer is printing that print or has it paused. The plate has to be confirmed anew for the next. |
-| One print counts for two tickets | A task id is on one record. The record can go to another ticket only while the printer was never seen printing it, and not while it stands on one that is Printing or in Delivery. |
+| One print counts for a ticket that was not on its plate | A task id is on one record, which names every request on the plate, each once and with its own file. They move to Printing together on one look at the plate, or none does. The record can go to other tickets only while the printer was never seen printing it, and not while it stands on one that is Printing or in Delivery. |
 | It is used for more than it is for | There is no route to decline, delete, comment, change settings or people, or pause and stop the printer. A field that is not expected is refused. |
 | It leaks | It is in no answer, page, log line or audit row. The printer's address is not told to it either. |
 
