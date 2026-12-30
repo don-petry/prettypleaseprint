@@ -123,7 +123,7 @@ PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030 4040 4050}"
 # In CI's order (the `verify` job of .github/workflows/ci.yml). A test pins
 # this list to that file, because the hand-rolled predecessor of this script
 # had quietly lost verify:catalog.
-SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:search verify:helper verify:printer verify:settings verify:api verify:passkey probe:security"
+SUITES="verify:auth verify:sso verify:upload verify:import verify:queue verify:frr verify:benefits verify:catalog verify:library verify:search verify:helper verify:printer verify:operator verify:settings verify:api verify:passkey probe:security"
 
 ENV_FILES=".env .env.backup .env.docker"
 
@@ -397,7 +397,7 @@ unset DB_PASSWORD APP_URL APP_PORT BETTER_AUTH_SECRET BETTER_AUTH_URL \
   OIDC_CONFIRM_WITHOUT_AUTH_TIME \
   RESEND_API_KEY PASSKEY_RP_ID PASSKEY_RP_NAME COMPOSE_PROFILES COMPOSE_FILE \
   COMPOSE_PROJECT_NAME DATA_ROOT HIBP_DISABLED BUILD_VOLUME RESIN_TIMING RESIN_COST \
-  REQUEST_TOKEN PRINTER_ADDRESS PRINTER_STUB_PORT PRINTER_STUB_URL
+  REQUEST_TOKEN OPERATOR_TOKEN PRINTER_ADDRESS PRINTER_STUB_PORT PRINTER_STUB_URL
 
 # Outside the repository on purpose: the data tree ends up owned by container
 # uids, and inside the checkout it would be walked into the next build context.

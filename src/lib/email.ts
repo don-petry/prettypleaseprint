@@ -338,6 +338,8 @@ export const NOTIFICATION_VALUES = {
   storyPriority: ["actor", "title", "priority"],
   storyCommented: ["actor", "title"],
   printNotStarted: ["title"],
+  printFinished: ["title"],
+  printReturned: ["title"],
   featureFiled: ["actor", "title"],
   featureWithdrawn: ["actor", "ref", "title"],
   featurePriority: ["actor", "title", "priority"],

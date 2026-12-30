@@ -1048,7 +1048,7 @@ Added after the audit above: the first thing here that moves a machine.
 | A script starts a print | The request token can attach a file. Checking, confirming and starting take an admin's session, and there is no route under `/api/helper` for them. |
 | The file is not the one that was checked | A start names it by its digest. A new file is unchecked, a changed model makes it out of date, and the printer gets an MD5 to check what arrived. |
 | A hostile `.goo` | Read from the disk with fixed-size reads and bounded loops, to its end, before it is accepted. Its pixels are never decoded, and its picture is drawn anew. |
-| The app is pointed at another machine | The address comes from the environment alone, must be private, and is looked up once for a conversation. Ports and paths are fixed. No request, form or setting can name one. |
+| The app is pointed at another machine | The address comes from the environment alone. An IP that is not private stops the app; a name is looked up once for each conversation, and refused if it leads to one. Ports and paths are fixed. No request, form or setting can name one. |
 | The printer's address leaks | It is in no page, answer, notification or audit row, and an error never quotes it. The server's own log may. |
 | A file name reaches the printer | It is told a name made here, from the ticket and the digest. The one that was typed is only shown. |
 | Large files fill the memory or the disk | 8 MB pieces, 512 MB for a file, 4 GB for all, and removed on a rule. |
@@ -1059,9 +1059,51 @@ Added after the audit above: the first thing here that moves a machine.
   this app, and could answer in its place. The checks here are against accidents,
   not against somebody on your network.
 - **The confirmation is a person's word.** An exposure test, a tank cleaning or a
-  tool on the plate leaves nothing the app can read.
+  tool on the plate leaves nothing the app can read. And it counts from the press of
+  the button: a print started and stopped at the printer between somebody's look and
+  their press goes unnoticed.
 - **A moment remains** between the last look and the command, in which somebody
   can press a button at the printer. A printer that is busy refuses the command.
+
+## The operator token
+
+Added after the section above. `OPERATOR_TOKEN` is off unless set, and lets a tool
+do what an admin tells it to, a start included. Every row is asserted by
+`npm run verify:operator`.
+
+| The risk | What stops it |
+| --- | --- |
+| The request token becomes this one | They are two variables in two headers for two sets of routes. The app does not start serving when they are equal. |
+| It is guessed, or set to something guessable | As for the request token: 32 characters at least, compared as a digest in constant time. |
+| It is used from a page, or as a session | It is `401` outside `/api/operator` in any header, and a session is `401` inside. Another site's page is refused by its Origin. |
+| Nobody answers for what it does | Every request names an active admin, looked up each time. What the tool did or was refused in their name has them and `via: operator token` on its row. Naming somebody else is refused, with a row that has only the token. When a request makes the app cancel a confirmation because the printer has printed, that row has nobody: it is the app's own finding, and names who had confirmed. |
+| It finds a way around a rule | There is none of its own to go around. It calls the functions the browser's buttons call, as that admin, and they decide. |
+| It says the plate is clear out of habit | All three things have to be said, with the time of the look. One from more than five minutes ago does not count, nor one from before the printer last began a print, at its own screen too. Where the printer does not say clearly when that was, it is refused. Confirming and starting are two requests. |
+| A retry starts a second print | A start has a `requestId`, unique in the database. The same one gives the same start, also when that failed. |
+| A ticket says Printing or Delivery and is not | The app asks the printer itself, and needs that task and that file: printing now, or complete at its last layer. |
+| A failed print that the printer calls complete ends as Done | Done needs `cameOutRight: true` in the name of an admin, as a request of its own, with a row in the trail. |
+| It moves tickets back at will | One step back exists: to Accepted, with a print of that ticket recorded as failed or cancelled, in one transaction, with a row of its own and a message to the requester. Refused while the printer is printing that print or has it paused. The plate has to be confirmed anew for the next. |
+| One print counts for a ticket that was not on its plate | A task id is on one record, which names every request on the plate, each once and with its own file. They move to Printing together on one look at the plate, or none does. The record can go to other tickets only while the printer was never seen printing it, and not while it stands on one that is Printing or in Delivery. |
+| It is used for more than it is for | There is no route to decline, delete, comment, change settings or people, or pause and stop the printer. A field that is not expected is refused. |
+| It leaks | It is in no answer, page, log line or audit row. The printer's address is not told to it either. |
+
+**Accepted, and worth knowing:**
+
+- **The person's word comes through the tool.** The app knows that the token was
+  used in somebody's name, not that they spoke. Whoever has it can start a print
+  onto whatever is on the plate. That is what it is for, and why it is a separate
+  token and off.
+- **It reads any ticket**, notes included, and the admins' names and addresses.
+- **Delivery by a tool means that the printer finished.** Printers report a failed
+  print as complete. The trail, the ticket and the message to the requester say so.
+- **That a print failed is a person's word**, through the tool. Said of a good one,
+  it sends the ticket back for another print, and `job/done` is then refused for it.
+- **When a print began is the printer's word, by its own clock.** One that was set
+  right between a print and a look can hide that print. So can one that dates its
+  prints and its messages differently. No printer has been tried for this yet.
+- **The sliced file's digest of a print from outside is the tool's word.** The
+  printer gives a file's name and its layers, and those are compared.
+- **There is no rate limit**, as for the request token.
 
 ## Open items
 

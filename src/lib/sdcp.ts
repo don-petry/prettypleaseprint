@@ -46,7 +46,15 @@ export class SdcpError extends Error {}
 export type Status = {
   /** What the machine is doing. More than one at a time is possible. */
   machine: number[];
-  print: { status: number; error: number; filename: string; taskId: string };
+  print: {
+    status: number;
+    error: number;
+    filename: string;
+    taskId: string;
+    /** How far it is, and of how many. Null when it does not say. */
+    layer: number | null;
+    layers: number | null;
+  };
   /** Lifts the release film has taken: one more with every layer printed. */
   film: number | null;
 };
@@ -67,6 +75,25 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+const whole = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null);
+
+/** What the printer keeps of a print. `status` is 1 for completed, 2 for a fault, 3 for stopped. */
+export type Task = {
+  name: string; md5: string; status: number | null; layer: number | null;
+  /** When it began, in seconds by the printer's own clock. Null when it does not say. */
+  began: number | null;
+};
+
+/**
+ * A time as the printer gives it. Nothing sets a printer's clock for certain,
+ * and one that was just switched on may count from 1970: that is no time. Nor is
+ * one in milliseconds, which would make every print look long past beside it.
+ */
+function seconds(v: unknown): number | null {
+  const at = whole(v);
+  return at === null || at < 1.6e9 || at > 1e11 ? null : at;
+}
+
 function readStatus(raw: unknown): Status {
   const print = isObject(raw) ? raw.PrintInfo : null;
   if (!isObject(raw) || !isObject(print)) throw new SdcpError("a status without the parts one has");
@@ -86,6 +113,8 @@ function readStatus(raw: unknown): Status {
       error: print.ErrorNumber as number,
       filename: print.Filename,
       taskId: print.TaskId,
+      layer: whole(print.CurrentLayer),
+      layers: whole(print.TotalLayer),
     },
     film: Number.isInteger(raw.ReleaseFilm) ? (raw.ReleaseFilm as number) : null,
   };
@@ -156,6 +185,8 @@ export class PrinterSession {
   reported: string | null = null;
   /** The newest status it has sent, asked for or not. */
   latest: Status | null = null;
+  /** What time its clock had when that came, in seconds, and what ours had. */
+  clock: { theirs: number; ours: number } | null = null;
 
   private constructor(
     private readonly socket: WebSocket,
@@ -220,6 +251,8 @@ export class PrinterSession {
       this.reported = String(inner ?? "unknown").slice(0, 40);
     }
     if (kind === "status") {
+      const theirs = seconds(message.TimeStamp);
+      this.clock = theirs === null ? null : { theirs, ours: Date.now() / 1000 };
       try {
         this.latest = readStatus(message.Status);
       } catch {
@@ -297,12 +330,15 @@ export class PrinterSession {
   }
 
   /** The file each of these prints was of, by its id. */
-  async tasks(ids: string[]): Promise<Map<string, { name: string; md5: string }>> {
+  async tasks(ids: string[]): Promise<Map<string, Task>> {
     const { HistoryDetailList } = await this.asked(CMD.tasks, { Id: ids });
-    const found = new Map<string, { name: string; md5: string }>();
+    const found = new Map<string, Task>();
     for (const task of Array.isArray(HistoryDetailList) ? HistoryDetailList : []) {
       if (!isObject(task) || typeof task.TaskId !== "string" || typeof task.TaskName !== "string") continue;
-      found.set(task.TaskId, { name: baseName(task.TaskName), md5: String(task.MD5 ?? "").toLowerCase() });
+      found.set(task.TaskId, {
+        name: baseName(task.TaskName), md5: String(task.MD5 ?? "").toLowerCase(),
+        status: whole(task.TaskStatus), layer: whole(task.AlreadyPrintLayer), began: seconds(task.BeginTime),
+      });
     }
     return found;
   }

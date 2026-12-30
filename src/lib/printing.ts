@@ -1,13 +1,13 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { Prisma, type PrintStart, type PrintStartState, type PrinterConfirmation, type SlicedFile } from "@prisma/client";
+import { Prisma, type PrintStart, type PrintJob, type PrintJobTicket, type PrintStartState, type PrinterConfirmation, type SlicedFile } from "@prisma/client";
 
 import { auditRow, record } from "@/lib/audit";
 import { notify } from "@/lib/authz";
 import { db } from "@/lib/db";
 import type { SlicedAbout } from "@/lib/goo";
 import { printerAddress, resolvePrinter } from "@/lib/printer-address";
-import { START_UNDER_WAY, storyRef, type Actor } from "@/lib/scope";
+import { OPERATOR_TOKEN_NAME, START_UNDER_WAY, signature, storyRef, type Actor } from "@/lib/scope";
 import {
   PieceRefused, PrinterSession, SdcpError, baseName, piecesOf, sendPiece, transferAgent,
   type Attributes, type Status,
@@ -65,10 +65,13 @@ const QUIET_MS = 150_000;
 const problem = (status: number, message: string) => new StoryProblem(status, message);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const PRINTER_SILENT = "The printer did not answer, or not in a way this app understands.";
+export const PRINTER_SILENT = "The printer did not answer, or not in a way this app understands.";
+
+/** What a print is made of, as whoever attached it says. */
+export type JobAbout = { layers: number } & Partial<Record<"layerHeightMm" | "exposureS" | "bottomExposureS" | "bottomLayers" | "printSeconds" | "volumeMl", number | null>>;
 
 /** A reason not to start, in words for the ticket. Thrown inside a start. */
-class Refusal extends Error {}
+export class Refusal extends Error {}
 /** Somebody called the start off, or it was given up as dead. */
 class CalledOff extends Error {}
 
@@ -76,14 +79,14 @@ class CalledOff extends Error {}
 // Reading the printer
 // ---------------------------------------------------------------------------
 
-type Reading = { attributes: Attributes; status: Status; history: string[] };
+export type Reading = { attributes: Attributes; status: Status; history: string[] };
 /** What a confirmation, and a start, remember of the printer. */
-type Mark = { printerId: string; history: string[]; taskId: string; film: number | null };
+export type Mark = { printerId: string; history: string[]; taskId: string; film: number | null };
 
 const markOf = (r: Reading): Mark => ({
   printerId: r.attributes.printerId, history: r.history, taskId: r.status.print.taskId, film: r.status.film,
 });
-const markOfConfirmation = (c: PrinterConfirmation): Mark => ({
+export const markOfConfirmation = (c: PrinterConfirmation): Mark => ({
   printerId: c.printerId, history: c.history as string[], taskId: c.taskId, film: c.film,
 });
 
@@ -94,14 +97,14 @@ async function open(): Promise<PrinterSession> {
 }
 
 /** The status last, so that it is the freshest of them. */
-async function read(session: PrinterSession): Promise<Reading> {
+export async function read(session: PrinterSession): Promise<Reading> {
   const attributes = await session.attributes();
   const history = await session.history();
   return { attributes, history, status: await session.status() };
 }
 
 /** One short conversation. Any failure to have it is `PRINTER_SILENT`. */
-async function converse<T>(use: (session: PrinterSession) => Promise<T>): Promise<T> {
+export async function converse<T>(use: (session: PrinterSession) => Promise<T>): Promise<T> {
   let session: PrinterSession | null = null;
   try {
     session = await open();
@@ -159,13 +162,13 @@ function printedSince(was: Mark, now: Reading): boolean {
 // "Plate clear, printer ready"
 // ---------------------------------------------------------------------------
 
-const live = { spentAt: null, cancelledAt: null } as const;
+export const live = { spentAt: null, cancelledAt: null } as const;
 
 /** The newest confirmation, whatever became of it. */
-const latestConfirmation = () => db.printerConfirmation.findFirst({ orderBy: { createdAt: "desc" } });
+export const latestConfirmation = () => db.printerConfirmation.findFirst({ orderBy: { createdAt: "desc" } });
 
 /** Why this confirmation does not count, or null when it does. */
-function confirmationProblem(c: PrinterConfirmation | null): string | null {
+export function confirmationProblem(c: PrinterConfirmation | null): string | null {
   if (!c) return "Nobody has confirmed that the plate is clear.";
   if (c.spentAt) return "The last confirmation was used for a start. Look at the printer and confirm again.";
   if (c.cancelledAt) return `${c.cancelReason ?? "The last confirmation no longer counts."} Look at the printer and confirm again.`;
@@ -175,11 +178,15 @@ function confirmationProblem(c: PrinterConfirmation | null): string | null {
   return null;
 }
 
+const PRINTED_SINCE = "The printer has printed, or was changed, since the plate was confirmed clear.";
+
 /** Every reading is held against the live confirmation, whatever it was taken for. */
-async function cancelIfPrinted(reading: Reading): Promise<void> {
+export async function cancelIfPrinted(reading: Reading): Promise<void> {
   const confirmation = await db.printerConfirmation.findFirst({ where: live });
-  if (!confirmation || !printedSince(markOfConfirmation(confirmation), reading)) return;
-  const reason = "The printer has printed, or was changed, since the plate was confirmed clear.";
+  if (confirmation && printedSince(markOfConfirmation(confirmation), reading)) await cancel(confirmation, PRINTED_SINCE);
+}
+
+async function cancel(confirmation: PrinterConfirmation, reason: string): Promise<void> {
   const { count } = await db.printerConfirmation.updateMany({
     where: { id: confirmation.id, ...live }, data: { cancelledAt: new Date(), cancelReason: reason },
   });
@@ -192,10 +199,94 @@ async function cancelIfPrinted(reading: Reading): Promise<void> {
   }
 }
 
+/** How long ago somebody may have looked, when a tool passes their word on. */
+const TOLD_MS = 5 * 60_000;
+/**
+ * A print that began this shortly before the look counts as after it. Three
+ * clocks are compared: the printer's, ours, and that of the machine the tool is
+ * on. A print over within two minutes of its beginning is rare, and costs
+ * another look.
+ */
+const TOO_CLOSE_S = 120;
+/**
+ * A long list is asked about in parts. All of it, because which end is the newest
+ * is not in the text. One longer than the most is not asked about, and refused.
+ */
+const ASKED_AT_ONCE = 40;
+const MOST_ASKED = 400;
+
+/**
+ * Whether the printer began a print after somebody looked at it, when their look
+ * is from minutes ago. A reason not to count it, or null.
+ *
+ * `cancelIfPrinted` cannot tell. It compares with how the printer was when the
+ * confirmation came in, and a print that was started and stopped at the printer
+ * between the look and that is in there already. So the printer is asked when
+ * each print began. What it lists is dated by its own clock, which may be hours
+ * off, so the look is put into that clock first, by what time the printer had a
+ * moment ago. If any of it cannot be read, or makes no sense, the look does not
+ * count. A clock that was set right in between cannot always be noticed.
+ *
+ * What was on its list well before the look, going by an earlier confirmation,
+ * needs no question.
+ */
+async function printedAfter(session: PrinterSession, reading: Reading, looked: Date, but?: string): Promise<string | null> {
+  const earlier = await db.printerConfirmation.findFirst({
+    where: { printerId: reading.attributes.printerId, createdAt: { lt: new Date(looked.getTime() - TOO_CLOSE_S * 1000) } },
+    orderBy: { createdAt: "desc" },
+  });
+  const known = earlier ? markOfConfirmation(earlier) : null;
+  if (known?.history.length && reading.history.length === 0) return UNDATED;
+  const ids = [...new Set([...reading.history, reading.status.print.taskId])]
+    .filter((id) => id !== "" && id !== but && id !== known?.taskId && !known?.history.includes(id));
+  if (ids.length === 0) return null;
+  if (ids.length > MOST_ASKED) return UNDATED;
+  const began: (number | null)[] = [];
+  for (let i = 0; i < ids.length; i += ASKED_AT_ONCE) {
+    const asked = ids.slice(i, i + ASKED_AT_ONCE);
+    const tasks = await session.tasks(asked);
+    began.push(...asked.map((id) => tasks.get(id)?.began ?? null));
+  }
+  const { clock } = session;
+  if (!clock) return UNDATED;
+  const then = looked.getTime() / 1000 - clock.ours + clock.theirs;
+  if (began.some((at) => at !== null && at <= clock.theirs + 5 && at > then - TOO_CLOSE_S)) return STARTED_SINCE;
+  return began.some((at) => at === null || at > clock.theirs + 5) ? UNDATED : null;
+}
+
+const STARTED_SINCE = "The printer has been started since they looked, or just before. Look at the plate again.";
+const UNDATED = "The printer does not say clearly when its last prints began, so it cannot be told whether they looked after those. " +
+  "Look at the plate, and confirm on the ticket’s page.";
+
+/**
+ * The same for a confirmation that is about to be used. For one from the button
+ * there is nothing to ask: its look counts from when it came in.
+ */
+export async function lookProblem(session: PrinterSession, reading: Reading, c: PrinterConfirmation, but?: string): Promise<string | null> {
+  const looked = new Date(c.expiresAt.getTime() - CONFIRMATION_MINUTES * 60_000);
+  const no = looked < c.createdAt ? await printedAfter(session, reading, looked, but) : null;
+  if (no === STARTED_SINCE) await cancel(c, PRINTED_SINCE);
+  return no;
+}
+
+/**
+ * When they looked at the printer. Now, for somebody pressing the button. A
+ * tool says it after them, so it has to give the time, and that has to be
+ * minutes ago at most: its next run must not repeat what was said for the last.
+ */
+function lookedAt(actor: Actor, raw: unknown, now: Date): Date | string {
+  if (!actor.via) return now;
+  const at = typeof raw === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(raw) ? new Date(raw) : null;
+  if (!at || Number.isNaN(at.getTime())) return "confirmedAt: say when they looked at the printer, with the time zone: 2026-01-31T09:30:00Z.";
+  if (at.getTime() > now.getTime() + 60_000) return "confirmedAt is in the future.";
+  if (at.getTime() < now.getTime() - TOLD_MS) return `confirmedAt is more than ${TOLD_MS / 60_000} minutes ago. Look at the printer again.`;
+  return at < now ? at : now;
+}
+
 const READY_CHECKS = ["plateEmpty", "resinReady", "tankReady"] as const;
 
 /** Audits the refusal and gives it back to be thrown. */
-async function refused(actor: Actor, subject: string, what: "start" | "confirm", status: number, reason: string) {
+export async function refused(actor: Actor, subject: string, what: "start" | "confirm" | "job" | "seen" | "finished" | "done" | "note", status: number, reason: string) {
   await record({ action: "print.refused", actor, subject, detail: { what, reason } });
   return problem(status, reason);
 }
@@ -214,47 +305,60 @@ export async function confirmPrinterReady(actor: Actor, body: Record<string, unk
   if (!READY_CHECKS.every((key) => body[key] === true)) {
     throw await refused(actor, "printer", "confirm", 400, "Check all three at the printer first: the plate is empty, there is enough resin, and the tank is clean and undamaged.");
   }
+  const looked = lookedAt(actor, body.confirmedAt, new Date());
+  if (typeof looked === "string") throw await refused(actor, "printer", "confirm", 400, looked);
   await settleStale();
   if (await db.printStart.count({ where: { state: { in: [...START_UNDER_WAY] } } })) {
     throw await refused(actor, "printer", "confirm", 409, "A print is being started. Wait for that first.");
   }
 
   let reading: Reading;
+  let since: string | null;
   try {
-    reading = await converse(read);
+    ({ reading, since } = await converse(async (session) => {
+      const reading = await read(session);
+      return { reading, since: actor.via && !notReady(reading.status) ? await printedAfter(session, reading, looked) : null };
+    }));
   } catch (error) {
     if (error instanceof Refusal) throw await refused(actor, "printer", "confirm", 502, error.message);
     throw error;
   }
-  const no = notReady(reading.status) ?? unsuitable(reading.attributes);
+  const no = notReady(reading.status) ?? unsuitable(reading.attributes) ?? since;
   if (no) {
     await cancelIfPrinted(reading);
     throw await refused(actor, "printer", "confirm", 409, no);
   }
 
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + CONFIRMATION_MINUTES * 60_000);
+  const expiresAt = new Date((actor.via ? looked : now).getTime() + CONFIRMATION_MINUTES * 60_000);
   const { history, ...mark } = markOf(reading);
   const audit = await auditRow({
-    action: "printer.confirmed", actor, subject: "printer", detail: { checked: [...READY_CHECKS], expiresAt: expiresAt.toISOString() },
+    action: "printer.confirmed", actor, subject: "printer", detail: {
+      checked: [...READY_CHECKS], confirmedAt: looked.toISOString(), expiresAt: expiresAt.toISOString(),
+    },
   });
   try {
     return await db.$transaction(async (tx) => {
+      // A look from before the last print says nothing about the plate after it.
+      if (await tx.printerConfirmation.count({
+        where: { OR: [{ spentAt: { gte: looked } }, { cancelReason: PRINTED_SINCE, cancelledAt: { gte: looked } }] },
+      })) throw new Refusal("The printer has been started since they looked. Look at the plate again.");
       await tx.printerConfirmation.updateMany({
         where: live, data: { cancelledAt: now, cancelReason: "A newer confirmation replaced it." },
       });
       await tx.auditEvent.create({ data: audit });
       return tx.printerConfirmation.create({
-        data: { byId: actor.id, byName: actor.name, createdAt: now, expiresAt, history, ...mark },
+        data: { byId: actor.id, byName: signature(actor), createdAt: now, expiresAt, history, ...mark },
       });
     });
   } catch (error) {
+    if (error instanceof Refusal) throw await refused(actor, "printer", "confirm", 409, error.message);
     if (isTaken(error)) throw await refused(actor, "printer", "confirm", 409, "Somebody else confirmed at the same moment. Theirs counts.");
     throw error;
   }
 }
 
-const isTaken = (error: unknown) =>
+export const isTaken = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 
 // ---------------------------------------------------------------------------
@@ -295,8 +399,9 @@ async function printerAllows(session: PrinterSession, sliced: SlicedFile): Promi
       `${attributes.resolution.replace("x", " by ")}. Slice it for this printer.`,
     );
   }
-  const confirmation = confirmationProblem(await latestConfirmation());
-  if (confirmation) throw new Refusal(confirmation);
+  const confirmation = await latestConfirmation();
+  const unconfirmed = confirmationProblem(confirmation) ?? await lookProblem(session, reading, confirmation!);
+  if (unconfirmed) throw new Refusal(unconfirmed);
   return reading;
 }
 
@@ -306,18 +411,37 @@ async function printerAllows(session: PrinterSession, sliced: SlicedFile): Promi
  * says how it is getting on, and why if it stops.
  *
  * `sha256` is the sliced file the person was shown and said yes to.
+ *
+ * `requestId` is the caller's own name for this one start. A tool has to give
+ * one, because it asks again when an answer is lost. Under the same name it
+ * gets the start it already has, however that ended, and never another.
  */
 export async function startPrint(actor: Actor, storyId: number, body: Record<string, unknown>): Promise<PrintStart> {
   assertPrinterConfigured();
   if (actor.role !== "admin") throw problem(403, "Only the printer owner can start a print.");
   if (typeof body.sha256 !== "string") throw problem(400, "sha256: name the sliced file to start.");
+  const { sha256, requestId = null } = body;
+  if (requestId === null ? actor.via : typeof requestId !== "string" || !/^[\w-]{16,64}$/.test(requestId)) {
+    throw problem(400, "requestId: give this start a name of its own, 16 to 64 letters, digits or dashes. Repeat it only to ask again about the same one.");
+  }
   await settleStale();
   const subject = storyRef(storyId);
+  const already = async () => {
+    const start = requestId === null ? null : await db.printStart.findUnique({
+      where: { requestId: requestId as string }, include: { slicedFile: { select: { sha256: true } } },
+    });
+    if (start && (start.storyId !== storyId || start.slicedFile.sha256 !== sha256)) {
+      throw await refused(actor, subject, "start", 409, "That requestId was used for another start.");
+    }
+    return start;
+  };
+  const before = await already();
+  if (before) return before;
 
   let sliced: SlicedFile;
   try {
     ({ sliced } = await fileToStart(storyId));
-    if (sliced.sha256 !== body.sha256) throw new Refusal("The sliced file is not the one you were looking at. Look again.");
+    if (sliced.sha256 !== sha256) throw new Refusal("The sliced file is not the one you were looking at. Look again.");
     // Before the printer is bothered. It is asked again below, and once more
     // by the command itself.
     const confirmation = confirmationProblem(await latestConfirmation());
@@ -331,9 +455,15 @@ export async function startPrint(actor: Actor, storyId: number, body: Record<str
   let start: PrintStart;
   try {
     start = await db.printStart.create({
-      data: { storyId, slicedFileId: sliced.id, byId: actor.id, byName: actor.name },
+      data: {
+        storyId, slicedFileId: sliced.id, byId: actor.id, byName: signature(actor),
+        viaOperator: actor.via !== undefined, requestId: requestId as string | null,
+      },
     });
   } catch (error) {
+    // Twice at the same moment under one name is one start.
+    const same = isTaken(error) ? await already() : null;
+    if (same) return same;
     if (isTaken(error)) throw await refused(actor, subject, "start", 409, "Another print is being started. One at a time.");
     // Withdrawn since it was read, two lines up.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") throw problem(404, "That ticket no longer exists.");
@@ -378,8 +508,10 @@ type Job = {
   actor: Actor;
 };
 
-const trailRow = (job: Pick<Job, "trail">, action: string, detail: Record<string, unknown>) =>
-  ({ ...job.trail, action, detail: detail as Prisma.InputJsonObject });
+const trailRow = (job: Pick<Job, "trail">, action: string, detail: Record<string, unknown>) => {
+  const { via } = (job.trail.detail ?? {}) as { via?: string };
+  return { ...job.trail, action, detail: { ...detail, ...(via ? { via } : {}) } as Prisma.InputJsonObject };
+};
 
 /** Shows that this process is still at it. Throws when the start is no longer its own. */
 async function beat(job: Job, state: PrintStartState, sentBytes?: number): Promise<void> {
@@ -625,7 +757,34 @@ async function command(job: Job): Promise<void> {
   }
 }
 
-async function isAdmin(tx: Prisma.TransactionClient, id: string): Promise<boolean> {
+/**
+ * Holds the rows of these tickets, and of those that share a plate with them or
+ * are on the print named, until the transaction ends. In the order of their
+ * numbers, so that two of these never wait for each other. Gives back which.
+ */
+export async function holdPlates(tx: Prisma.TransactionClient, storyIds: number[], taskId: string): Promise<number[]> {
+  const rows = await tx.$queryRaw<Array<{ id: number }>>`
+    SELECT "id" FROM "story" WHERE "id" = ANY(${storyIds}) OR "id" IN (
+      SELECT "t"."storyId" FROM "printJobTicket" "t" JOIN "printJob" "j" ON "j"."id" = "t"."jobId"
+      WHERE "j"."taskId" = ${taskId} OR "j"."id" IN (
+        SELECT "jobId" FROM "printJobTicket" WHERE "state" = 'attached' AND "storyId" = ANY(${storyIds})))
+    ORDER BY "id" FOR UPDATE`;
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Prints that these tickets were attached to and that were never seen printing
+ * lose their place. The whole plate does, because what is left of it is not
+ * what was sliced. Gives back every ticket that was on one.
+ */
+export async function replaceAttached(tx: Prisma.TransactionClient, storyIds: number[]): Promise<number[]> {
+  const where = { state: "attached", job: { tickets: { some: { storyId: { in: storyIds }, state: "attached" } } } } satisfies Prisma.PrintJobTicketWhereInput;
+  const on = await tx.printJobTicket.findMany({ where, select: { storyId: true } });
+  await tx.printJobTicket.updateMany({ where, data: { state: "replaced", endedAt: new Date() } });
+  return on.map((row) => row.storyId);
+}
+
+export async function isAdmin(tx: Prisma.TransactionClient, id: string): Promise<boolean> {
   const user = await tx.user.findUnique({ where: { id }, select: { role: true, banned: true } });
   return user?.role === "admin" && !user.banned;
 }
@@ -642,11 +801,17 @@ const isPrinting = ({ machine, print }: Status, before: Mark, name: string) =>
 async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promise<void> {
   const { start } = job;
   const moved = await db.$transaction(async (tx) => {
+    await holdPlates(tx, [start.storyId], taskId);
     const { count } = await tx.printStart.updateMany({
       where: { id: start.id, state: { in: ["commanding", "unknown"] } },
       data: { state: "printing", taskId, reason: null, endedAt: new Date() },
     });
     if (count === 0) return null;
+    // This print is the start's. A record of it that was attached by mistake, to
+    // whichever tickets, would keep how it ended from being written.
+    await tx.printJob.deleteMany({ where: { taskId, printingAt: null } });
+    // One that was attached from elsewhere and never seen has lost its place.
+    await replaceAttached(tx, [start.storyId]);
     const accepted = { id: start.storyId, status: "Accepted" } as const;
     const story = await tx.story.findFirst({ where: accepted, select: { title: true, uploaderId: true } });
     const { count: moves } = await tx.story.updateMany({ where: accepted, data: { status: "Printing" } });
@@ -669,7 +834,7 @@ async function started(job: Pick<Job, "start" | "trail">, taskId: string): Promi
 
 const systemTrail = (start: PrintStart): Job["trail"] => ({
   action: "print.unknown", actorId: start.byId, actorEmail: null, subject: storyRef(start.storyId),
-  ip: null, userAgent: null, detail: undefined as never,
+  ip: null, userAgent: null, detail: (start.viaOperator ? { via: OPERATOR_TOKEN_NAME } : undefined) as never,
 });
 
 /**
@@ -739,7 +904,7 @@ async function lookInto(start: PrintStart): Promise<void> {
 
 /** Stops sending. Once the printer has been told to start there is nothing to call off. */
 export async function callOffStart(actor: Actor, storyId: number): Promise<void> {
-  await endByHand(actor, storyId, "sending", "cancelled", "print.called_off", `Called off by ${actor.name}. Nothing was started.`,
+  await endByHand(actor, storyId, "sending", "cancelled", "print.called_off", `Called off by ${signature(actor)}. Nothing was started.`,
     "Nothing is being sent for this ticket.");
 }
 
@@ -748,7 +913,7 @@ export async function callOffStart(actor: Actor, storyId: number): Promise<void>
  * nothing about whether it printed: the ticket is moved by hand if it did.
  */
 export async function closeStart(actor: Actor, storyId: number): Promise<void> {
-  await endByHand(actor, storyId, "unknown", "closed", "print.closed", `${actor.name} looked at the printer and closed this.`,
+  await endByHand(actor, storyId, "unknown", "closed", "print.closed", `${signature(actor)} looked at the printer and closed this.`,
     "There is no unanswered start on this ticket.");
 }
 
@@ -767,27 +932,74 @@ async function endByHand(
   });
 }
 
+export const startResource = (start: PrintStart & { slicedFile: { fileSize: number } }) => ({
+  state: start.state,
+  reason: start.reason,
+  by: start.byName,
+  sentBytes: start.sentBytes,
+  totalBytes: start.slicedFile.fileSize,
+  /** The printer's id for the print, once it is one. */
+  taskId: start.taskId,
+  at: start.createdAt.toISOString(),
+  endedAt: start.endedAt?.toISOString() ?? null,
+});
+
+/** One start as it is now, for whoever has only asked for it. */
+export const startAnswer = async ({ id }: PrintStart) => startResource(
+  await db.printStart.findUniqueOrThrow({ where: { id }, include: { slicedFile: { select: { fileSize: true } } } }),
+);
+
+type PlateJob = PrintJob & { tickets: PrintJobTicket[] };
+/** One ticket's part in a print, with the print and everything on its plate. */
+export type JobLine = PrintJobTicket & { job: PlateJob };
+export const WITH_PLATE = { job: { include: { tickets: true } } } as const;
+
+/** One print, and how each request on it stands. */
+export const plateResource = (job: PlateJob) => ({
+  filename: job.filename,
+  taskId: job.taskId,
+  sha256: job.sha256,
+  about: job.about as JobAbout,
+  by: job.byName,
+  /** The layer the printer said it had reached when it was done. */
+  lastLayer: job.lastLayer,
+  at: job.createdAt.toISOString(),
+  printingAt: job.printingAt?.toISOString() ?? null,
+  plate: [...job.tickets].sort((a, b) => a.storyId - b.storyId).map((line) => ({
+    request: line.storyId, ref: storyRef(line.storyId), modelSha256: line.modelSha256, copies: line.copies, state: line.state, note: line.note,
+  })),
+});
+
+/** The same, as one of its tickets has it. */
+export const jobResource = (line: JobLine) => ({
+  ...plateResource(line.job),
+  state: line.state,
+  modelSha256: line.modelSha256,
+  /** What somebody said about a print that failed or was cancelled. */
+  note: line.note,
+  endedAt: line.endedAt?.toISOString() ?? null,
+});
+
 /** How things stand, for the ticket. From the database alone: a page does not wait for a printer. */
 export async function printState(actor: Actor, storyId: number) {
   assertPrinterConfigured();
   if (actor.role !== "admin") throw problem(403, "Only the printer owner can do that.");
   await settleStale();
-  const [start, elsewhere, confirmation] = await Promise.all([
+  const [start, job, elsewhere, confirmation] = await Promise.all([
     db.printStart.findFirst({ where: { storyId }, orderBy: { createdAt: "desc" }, include: { slicedFile: { select: { fileSize: true } } } }),
+    db.printJobTicket.findFirst({ where: { storyId, state: { not: "replaced" } }, orderBy: { job: { createdAt: "desc" } }, include: WITH_PLATE }),
     db.printStart.findFirst({ where: { storyId: { not: storyId }, state: { in: [...START_UNDER_WAY] } }, select: { storyId: true } }),
     latestConfirmation(),
   ]);
   const why = confirmationProblem(confirmation);
+  // How an earlier print ended is no news once another one began from here, or
+  // may have. One from outside has a record of its own, which is the newer.
+  const overtaken = job?.endedAt && start && start.createdAt > job.endedAt &&
+    (start.state === "printing" || (START_UNDER_WAY as readonly string[]).includes(start.state));
   return {
-    start: start && {
-      state: start.state,
-      reason: start.reason,
-      by: start.byName,
-      sentBytes: start.sentBytes,
-      totalBytes: start.slicedFile.fileSize,
-      at: start.createdAt.toISOString(),
-      endedAt: start.endedAt?.toISOString() ?? null,
-    },
+    start: start && startResource(start),
+    /** What is known of the ticket's latest print. */
+    job: job && !overtaken ? jobResource(job) : null,
     /** Another ticket's start, which has to end first. */
     waitingFor: elsewhere ? { id: elsewhere.storyId, ref: storyRef(elsewhere.storyId) } : null,
     confirmation: confirmation && !why

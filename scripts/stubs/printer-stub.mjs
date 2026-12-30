@@ -11,7 +11,11 @@
  *
  *   POST /_reset   as new
  *   POST /_set     change any of `fresh()` below
- *   POST /_touch   print something from its own screen; {"done": true} finishes it
+ *   POST /_touch   print something from its own screen, or `name` in `layers`,
+ *                  begun `beganAgo` seconds ago; {"done": true} finishes it
+ *   POST /_age     as if every print it knows had begun `seconds` earlier
+ *   POST /_end     ends what it prints: complete at its last layer, or as told by
+ *                  `printStatus`, `taskStatus` and `layer`
  *   GET  /_seen    every command, file and piece, and how many were connected
  *
  * It never deletes a file, so what it was sent is what the suite can count.
@@ -29,7 +33,7 @@ const ID = "0123456789abcdef0123456789abcdef";
 const fresh = () => ({
   /** Hears nothing and says nothing. */
   offline: false,
-  machine: [0], printStatus: 0, error: 0, taskId: "", filename: "", film: 1200,
+  machine: [0], printStatus: 0, error: 0, taskId: "", filename: "", layer: 0, layers: 0, film: 1200,
   history: [], tasks: {},
   board: BOARD, protocol: "V3.0.0", resolution: "320x200",
   capabilities: ["FILE_TRANSFER", "PRINT_CONTROL", "VIDEO_STREAM"], fileTypes: ["CTB", "GOO"],
@@ -48,6 +52,10 @@ const fresh = () => ({
   mute: [], noHistory: false,
   /** Says nothing to whoever asks over UDP who is there. */
   hidden: false,
+  /** Its clock, in seconds ahead of ours. Null: it does not say what time it has. */
+  clock: 0,
+  /** Its messages have the time in milliseconds, and its prints in seconds. */
+  clockInMs: false,
   /** Print from its own screen when the file has arrived, or at a start. */
   touchAfterFile: false,
 });
@@ -58,15 +66,19 @@ const open = new Set();
 const forget = () => { files = new Map(); seen = { commands: [], starts: [], files: [], pieces: 0, largestPiece: 0, mostOpen: 0, connections: 0 }; };
 forget();
 
+/** What time it is by the printer's own clock, on its messages and its prints. */
+const now = () => Math.floor(Date.now() / 1000) + (s.clock ?? 0);
+const stamp = () => (s.clock === null ? undefined : s.clockInMs ? now() * 1000 : now());
+
 const status = () => ({
   Status: {
     CurrentStatus: s.machine, ReleaseFilm: s.film, TempOfUVLED: 21.5, TimeLapseStatus: 0,
     PrintInfo: {
-      Status: s.printStatus, CurrentLayer: 0, TotalLayer: 0, CurrentTicks: 0, TotalTicks: 0,
+      Status: s.printStatus, CurrentLayer: s.layer, TotalLayer: s.layers, CurrentTicks: 0, TotalTicks: 0,
       ErrorNumber: s.error, Filename: s.filename, TaskId: s.taskId,
     },
   },
-  MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000), Topic: `sdcp/status/${s.board}`,
+  MainboardID: s.board, TimeStamp: stamp(), Topic: `sdcp/status/${s.board}`,
 });
 const attributes = () => ({
   Attributes: {
@@ -74,7 +86,7 @@ const attributes = () => ({
     FirmwareVersion: "V0.0.0", Resolution: s.resolution, MainboardID: s.board, Capabilities: s.capabilities,
     SupportFileType: s.fileTypes, DevicesStatus: s.devices, RemainingMemory: s.freeBytes,
   },
-  MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000), Topic: `sdcp/attributes/${s.board}`,
+  MainboardID: s.board, TimeStamp: stamp(), Topic: `sdcp/attributes/${s.board}`,
 });
 const tellAll = (message) => { for (const c of open) send(c, message); };
 
@@ -82,14 +94,19 @@ const tellAll = (message) => { for (const c of open) send(c, message); };
 const local = (path) => (path.startsWith("/local/") ? path.slice(7) : "");
 
 /** A new print: a new task, in the list from its first moment, as recorded. */
-function begin(name) {
+function begin(name, layers = files.get(name)?.layers ?? 0, beganAgo = 0) {
   const id = randomUUID();
   s.history = [id, ...s.history];
-  s.tasks[id] = { name, md5: files.get(name)?.md5 ?? "" };
-  Object.assign(s, { machine: [1], printStatus: 1, filename: name, taskId: id });
+  s.tasks[id] = { name, md5: files.get(name)?.md5 ?? "", status: 0, layer: 0, began: now() - beganAgo };
+  Object.assign(s, { machine: [1], printStatus: 1, filename: name, taskId: id, layer: 0, layers });
   tellAll(status());
 }
-const finish = () => { Object.assign(s, { machine: [0], printStatus: 9, film: s.film + 40 }); tellAll(status()); };
+/** Real ones keep reporting the last print as it ended until the next one. */
+function finish({ printStatus = 9, taskStatus = 1, layer = s.layers } = {}) {
+  Object.assign(s, { machine: [0], printStatus, layer, film: s.film + 40 });
+  if (s.tasks[s.taskId]) Object.assign(s.tasks[s.taskId], { status: taskStatus, layer });
+  tellAll(status());
+}
 
 // ---------------------------------------------------------------------------
 // The WebSocket, by hand
@@ -132,7 +149,7 @@ function onCommand(socket, text) {
   if (cmd !== 0 && request.MainboardID !== s.board) return;
   if (s.mute.includes(cmd)) return;
   const answer = (inner) => send(socket, {
-    Id: ID, Data: { Cmd: cmd, Data: inner, RequestID, MainboardID: s.board, TimeStamp: Math.floor(Date.now() / 1000) },
+    Id: ID, Data: { Cmd: cmd, Data: inner, RequestID, MainboardID: s.board, TimeStamp: stamp() },
     Topic: `sdcp/response/${s.board}`,
   });
   switch (cmd) {
@@ -140,7 +157,7 @@ function onCommand(socket, text) {
     case 1: answer({ Ack: 0 }); return send(socket, attributes());
     case 258: return answer({ Ack: 0, FileList: [{ name: "/local/some folder", type: 0 }, ...[...files.keys()].map((n) => ({ name: `/local/${n}`, type: 1 }))] });
     case 320: return answer(s.noHistory ? { Ack: 0 } : { Ack: 0, HistoryData: s.history });
-    case 321: return answer({ Ack: 0, HistoryDetailList: data.Id.map((id) => ({ TaskId: id, TaskName: `/media/disk/${s.tasks[id]?.name}`, MD5: s.tasks[id]?.md5, TaskStatus: 0 })) });
+    case 321: return answer({ Ack: 0, HistoryDetailList: data.Id.map((id) => ({ TaskId: id, TaskName: `/media/disk/${s.tasks[id]?.name}`, MD5: s.tasks[id]?.md5, TaskStatus: s.tasks[id]?.status ?? 0, AlreadyPrintLayer: s.tasks[id]?.layer ?? 0, BeginTime: s.tasks[id]?.began })) });
     case 255:
       s.machine = [0];
       answer({ Ack: 0 });
@@ -185,7 +202,7 @@ function onPiece(type, body) {
   const p = parts(type, body);
   const no = (message) => ({ code: "111111", messages: [{ field: "common_field", message }], data: null, success: false });
   const offset = Number(p.Offset);
-  if (offset === 0) incoming = { uuid: p.Uuid, name: p.filename, size: Number(p.TotalSize), md5: createHash("md5"), at: 0, pieces: 0 };
+  if (offset === 0) incoming = { uuid: p.Uuid, name: p.filename, size: Number(p.TotalSize), md5: createHash("md5"), at: 0, pieces: 0, layers: p.File.readUInt32BE(0x2faee) };
   if (!incoming || incoming.uuid !== p.Uuid || incoming.at !== offset) return no(-2);
   if (s.refusePiece === incoming.pieces) return no(-4);
   s.machine = [2];
@@ -195,7 +212,7 @@ function onPiece(type, body) {
   seen.pieces++;
   seen.largestPiece = Math.max(seen.largestPiece, p.File.length);
   if (incoming.at === incoming.size) {
-    const { name, size, pieces } = incoming;
+    const { name, size, pieces, layers } = incoming;
     const md5 = incoming.md5.digest("hex");
     const right = md5 === p["S-File-MD5"] && s.onFile !== "wrong-md5";
     seen.files.push({ name, size, md5, pieces, check: p.Check, right });
@@ -205,7 +222,7 @@ function onPiece(type, body) {
       s.printStatus = 0;
       if (!right) {
         tellAll({ Id: ID, Data: { Data: { ErrorCode: "1" }, MainboardID: s.board }, Topic: `sdcp/error/${s.board}` });
-      } else if (s.onFile === "keep") files.set(name, { md5, size });
+      } else if (s.onFile === "keep") files.set(name, { md5, size, layers });
       if (s.touchAfterFile) { begin("from-the-screen.goo"); finish(); }
       tellAll(status());
     }, 1_000);
@@ -251,7 +268,9 @@ createServer(async (request, response) => {
   const said = body.length ? JSON.parse(body) : {};
   if (request.url === "/_reset") { s = fresh(); incoming = null; forget(); }
   if (request.url === "/_set") { Object.assign(s, said); if (said.offline) for (const c of open) c.destroy(); }
-  if (request.url === "/_touch") { begin(said.name ?? "from-the-screen.goo"); if (said.done) finish(); }
+  if (request.url === "/_touch") { begin(said.name ?? "from-the-screen.goo", said.layers, said.beganAgo); if (said.done) finish(); }
+  if (request.url === "/_end") finish(said);
+  if (request.url === "/_age") for (const task of Object.values(s.tasks)) task.began -= said.seconds;
   response.writeHead(200, { "content-type": "application/json" })
     .end(JSON.stringify({ ...seen, open: open.size, state: s, stored: [...files.keys()] }));
 }).listen(CONTROL_PORT, () => console.info(`printer stand-in on ${PORT}, udp ${UDP_PORT}, control ${CONTROL_PORT}`));

@@ -1,5 +1,5 @@
 import "server-only";
-import { Prisma, type SlicedFile } from "@prisma/client";
+import { Prisma, type SlicedFile, type StoryStatus } from "@prisma/client";
 import { z } from "zod";
 
 import { auditRow, record } from "@/lib/audit";
@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { GOO_PROBLEM, readGoo, readGooPreview, type SlicedAbout } from "@/lib/goo";
 import { encodeRgb } from "@/lib/picture";
 import { printerConfigured } from "@/lib/printer-address";
-import { REQUEST_TOKEN_ACTOR, START_UNDER_WAY, storyRef, type Actor, type RequestToken } from "@/lib/scope";
+import { REQUEST_TOKEN_ACTOR, START_UNDER_WAY, signature, storyRef, type Actor, type RequestToken } from "@/lib/scope";
 import { discardSliced, sweepSliced } from "@/lib/sliced-retention";
 import { digestsOf, openStored, slicedKeyFor, writePiece } from "@/lib/storage";
 import { StoryProblem } from "@/lib/stories";
@@ -34,7 +34,7 @@ const problem = (status: number, message: string) => new StoryProblem(status, me
 
 type Sender = Actor | RequestToken;
 const isToken = (by: Sender): by is RequestToken => by.role === REQUEST_TOKEN_ACTOR.role;
-const nameOf = (by: Sender) => (isToken(by) ? by.email : by.name);
+const nameOf = (by: Sender) => (isToken(by) ? by.email : signature(by));
 
 /** Off means that none of this exists, for an admin too. */
 export function assertPrinterConfigured(): void {
@@ -64,13 +64,13 @@ export const SlicedUploadSchema = z.strictObject({
   size: z.number().int().min(1),
   /** The model it was sliced from. */
   modelSha256: Digest,
-  /** Of the whole sliced file. The request token must give it; a browser cannot easily. */
+  /** Of the whole sliced file. A script must give it; a browser cannot easily. */
   sha256: Digest.optional(),
 });
 
-type StoryForSlicing = { id: number; status: string; title: string; storageKey: string };
+type StoryForSlicing = { id: number; status: StoryStatus; title: string; storageKey: string };
 
-async function storyOr404(id: number): Promise<StoryForSlicing> {
+export async function storyOr404(id: number): Promise<StoryForSlicing> {
   const story = id > 2_147_483_647 ? null : await db.story.findUnique({
     where: { id }, select: { id: true, status: true, title: true, storageKey: true },
   });
@@ -164,7 +164,7 @@ export async function openSlicedUpload(by: Sender, storyId: number, body: unknow
     throw problem(400, `${issue?.path.join(".") || "body"}: ${issue?.message ?? "not valid."}`);
   }
   const { filename, sha256 } = parsed.data;
-  if (isToken(by) && !sha256) throw problem(400, "sha256: give the digest of the whole sliced file.");
+  if ((isToken(by) || by.via) && !sha256) throw problem(400, "sha256: give the digest of the whole sliced file.");
   return audited(by, storyId, { filename: displayName(filename) }, () => openUpload(by, storyId, parsed.data));
 }
 
@@ -353,12 +353,12 @@ async function check(actor: Actor, storyId: number, rawSha256: unknown) {
   const checkedAt = new Date();
   await db.$transaction(async (tx) => {
     const { count } = await tx.slicedFile.updateMany({
-      where: { id: current.id, removedAt: null }, data: { checkedAt, checkedBy: actor.name },
+      where: { id: current.id, removedAt: null }, data: { checkedAt, checkedBy: signature(actor) },
     });
     if (count === 0) throw problem(409, "The sliced file was replaced at that moment. Look again.");
     await tx.auditEvent.create({ data: audit });
   });
-  return slicedResource({ ...current, checkedAt, checkedBy: actor.name }, current.modelSha256);
+  return slicedResource({ ...current, checkedAt, checkedBy: signature(actor) }, current.modelSha256);
 }
 
 /** For an admin to download, or to see the picture its slicer put in it. */

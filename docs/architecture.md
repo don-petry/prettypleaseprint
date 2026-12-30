@@ -527,8 +527,53 @@ row whose process has not been heard from for three minutes was cut off by a
 restart. If it was sending, nothing was started and nothing will be. If it was
 past that, it is `unknown`.
 
-`npm run verify:printer` drives it against `scripts/stubs/printer-stub.mjs`,
-which counts the commands it is given.
+**A tool may do the same, by the same functions.** `OPERATOR_TOKEN` opens
+`/api/operator` to a tool on the owner's machine. `withOperatorToken` turns
+`X-On-Behalf-Of` into that admin's `Actor`, with `via` set, and hands it to the
+functions the browser's buttons use. `via` gives and takes no right. It puts the
+token on the audit row, and asks for two things a person at a button need not say:
+when they looked at the plate, and a name for the start, so that a retry is not
+another one.
+
+**A look that is told afterwards is held against the printer's own list.** The
+button's look counts from the moment it is pressed, and the printer is read right
+then. So a print started and stopped between somebody's look and their press goes
+unnoticed there. A tool's is from minutes before, and a print started and stopped at the
+printer's screen in between would be part of what is read. So the app asks when
+each print began that an earlier confirmation did not already have. The printer
+dates them by its own clock, so the look is moved into that clock by the time on
+the status it sent. Two minutes are left for the clocks to disagree. A date that is
+missing, impossible, in another unit or in the future refuses the look. The same is asked again
+when the confirmation is about to be spent.
+
+**What a ticket's print is doing is the printer's to say.** `src/lib/print-job.ts`
+keeps one row for each print by the printer's task id (`printJob`), for one that was
+sent from elsewhere and for how any of them ended, and one for each request on its
+plate (`printJobTicket`), with that request's file, copies and result. It moves a ticket to Printing or to
+Delivery only after asking the printer about that task and that file. It reports a
+failed print as complete too, so Done takes a person's word that this one is not.
+
+**A failed print is the one thing that takes a ticket back.** `assertTransition`
+knows only steps forwards, and still does. `assertPrintReturn` is beside it, for
+`notePrintEnded` alone: from Printing or Delivery to Accepted, in the transaction
+that writes how the print ended, with a `story.returned` row. A paused print has not
+ended. The next start goes by the same rules as the first, and the confirmation this
+one used stays spent.
+
+**A plate begins as one and ends by the piece.** One empty plate, one file and one
+start are the same for everything on it, so `markPrinting` moves all its tickets in
+one transaction or none. After that each has its own state, because one piece can
+fail while the rest are good. `plateSize` is how many it was attached with: a
+withdrawn request takes its row along, and fewer rows than that before the start
+mean that the plate is out of date. A start from the site has one ticket.
+
+**A task is on record once.** The task id is unique in the table. A record that the
+printer was never seen printing can be attached again, and moves. The rows of all
+the tickets it concerns are held meanwhile, in the order of their numbers, so that
+it cannot count for the one as it goes to the other, and no two wait for each other.
+
+`npm run verify:printer` and `npm run verify:operator` drive it against
+`scripts/stubs/printer-stub.mjs`, which counts the commands it is given.
 
 ## Single sign-on
 
@@ -901,12 +946,15 @@ src/lib/
   library-upload.ts      a multipart request with a model for the library: a new entry's, or an entry's new one
   request-token.ts       REQUEST_TOKEN: read, refused when too short, compared
   helper.ts              what the request token may ask for
-  printer-address.ts     PRINTER_ADDRESS: a private host, or the app does not start
+  operator-token.ts      OPERATOR_TOKEN: the same, and refused when it is the request token
+  operator.ts            what the operator token may ask for, and in whose name
+  printer-address.ts     PRINTER_ADDRESS: a host; an IP must be private at startup, a name when it is used
   sdcp.ts                the printer's protocol: reading it, sending a file, and one command
   goo.ts                 whether a sliced file is one, whole, and what it says of itself
   sliced.ts              attaching a sliced file to a ticket, and checking it
   sliced-retention.ts    when a sliced file is removed
   printing.ts            the plate's confirmation and the start: every condition, and what became of it
+  print-job.ts           one print by the printer's id: seen printing, finished, or noted as failed
   import.ts              fetching a model from a link, and what it refuses
   import-http.ts         what the clients for those sites share: limits, and failing in words
   import-source.ts       what counts as a link, and which sources are on
@@ -963,6 +1011,7 @@ src/app/api/
   stories/               list, read, withdraw
   stories/[id]/…         advance, decline, flag, comments, priority, requeue, sliced, print
   printer/               "plate clear, printer ready"
+  operator/              the operator token's: approve, attach, check, confirm, start, and how it ended
   catalog/               what can be asked for right now
   models/[id]/           the model's bytes, scoped like the ticket
   library/               list and add; [id]/ reads, edits, requests and serves one, replaces its file and puts one back

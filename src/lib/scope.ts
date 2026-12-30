@@ -14,7 +14,19 @@ export type Actor = {
   email: string;
   initials: string;
   role: "client" | "admin";
+  /**
+   * Set when it was not them but a tool of theirs, acting on their word with
+   * the operator token (`src/lib/operator.ts`). It gives no right and takes
+   * none away. It is for the record.
+   */
+  via?: typeof OPERATOR_TOKEN_NAME;
 };
+
+/** What the audit log calls the operator token. */
+export const OPERATOR_TOKEN_NAME = "operator token";
+
+/** Their name as it is kept beside something they did, and how if not by hand. */
+export const signature = ({ name, via }: Pick<Actor, "name" | "via">) => (via ? `${name} (${via})` : name);
 
 /**
  * What `REQUEST_TOKEN` acts as (`src/lib/request-token.ts`): not a person.
@@ -103,7 +115,8 @@ export class AuthzError extends Error {}
 
 /**
  * Only the admin moves a story, only forwards, only one step at a time.
- * `Declined` is reachable from `Requested` alone.
+ * `Declined` is reachable from `Requested` alone. The one exception is below,
+ * and does not go through here.
  */
 export function assertTransition(
   actor: Actor,
@@ -121,6 +134,21 @@ export function assertTransition(
   }
   if (nextStatus(from) !== to) {
     throw new AuthzError(`${from} → ${to} is not a step along the flow.`);
+  }
+}
+
+/**
+ * The one step back there is: to `Accepted`, for a ticket whose print is being
+ * recorded as failed or cancelled (`notePrintEnded` in src/lib/print-job.ts, its
+ * only caller). It is not a transition anybody can ask for, so it is not in
+ * `assertTransition`, and that still knows no way back.
+ */
+export function assertPrintReturn(actor: Actor, from: StoryStatus): void {
+  if (actor.role !== "admin") {
+    throw new AuthzError("Only the printer owner says how a print ended.");
+  }
+  if (from !== "Printing" && from !== "Delivery") {
+    throw new AuthzError(`A failed print does not take a story back from ${from}.`);
   }
 }
 

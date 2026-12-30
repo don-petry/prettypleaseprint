@@ -1078,8 +1078,12 @@ PRINTER_ADDRESS="192.168.1.50"
 An IP address or a name, and nothing else: the ports are the protocol's own
 (TCP 3030, and UDP 3000 to ask who is there). It must be a private address, or a
 name that resolves to one, because SDCP has no password and no encryption.
-Anything else stops the app with a log line that names the variable. Give the
-printer a fixed address in your router. The app container has to reach it.
+An IP address that is not private, or a value that is not a host, stops the app
+with a log line that names the variable. A name is only looked up when the
+printer is spoken to: if it leads to an address that is not private then, nothing
+is sent, the ticket says that the printer did not answer, and the reason is in
+the server's log. Give the printer a fixed address in your router. The app
+container has to reach it.
 
 Then, on an accepted ticket, an admin
 
@@ -1109,6 +1113,9 @@ you switch it on:
   does not promise it, and an exposure test, a tank cleaning or a tool left on
   the plate shows in none of them. So confirm last, and again after touching the
   printer.
+- **The look counts from the press of the button.** What the printer has done by
+  then is taken as seen. If somebody starts a print and stops it between your look
+  and your press, the app does not notice. So press while you stand there.
 - **If the answer is lost, look at the printer.** The ticket then says that it is
   not known whether it started. Nothing is sent again. The app goes on asking the
   printer while the ticket is open, and an admin can close it after looking. No
@@ -1138,6 +1145,62 @@ To switch it off, unset it and restart. Nothing of it is left on a ticket, and
 what is stored comes back with it. A file on its way to the printer when the app
 restarts is given up, and nothing is started. The migration only adds tables, so
 the previous image runs on top of it.
+
+### A token for a printing tool
+
+Off by default. For somebody who slices and prints with a tool on their own
+machine, and tells it in words what to do. With this set, that tool can do on the
+site what it was told:
+
+```sh
+OPERATOR_TOKEN="<openssl rand -hex 32>"
+```
+
+Restart the app, and the tool sends it as `X-Operator-Token` to the endpoints
+under `/api/operator`; [the API](api.md#the-operator-token) lists them. Without
+`PRINTER_ADDRESS` it can approve requests and read tickets, and the rest is `404`.
+
+- **It is not the request token.** Neither opens anything the other does. The app
+  stops if they are the same, or if this one is under 32 characters or has a space
+  in it, with a log line that names the variable and not its value.
+- **It acts for an admin, who has to be named.** Every request says which one, by
+  id. Somebody unknown, suspended or not an admin is refused. The audit log has
+  that admin, with `via: operator token` beside them.
+- **The app cannot tell whether they said it.** Whoever holds the token can say
+  that the plate is clear when nobody looked, and start a print onto the last one.
+  Give it to a tool that asks a person every time. Keep it only on the machine
+  that runs the tool.
+- **The rules are the browser's.** A start needs a checked file of the current
+  model, a look at the plate that is live and unused, and an idle printer without
+  an error. The tool has to say all three things about the plate and when they
+  looked, five minutes ago at most. If the printer began a print after that, or does
+  not say clearly when its last one began, they have to look again.
+- **What it cannot do.** Decline, delete, comment, change settings, people or
+  prices, pause or stop the printer, or learn its address.
+
+**When a ticket moves by itself.** The tool only asks. The app reads the printer
+and decides:
+
+| To | When the printer, asked at that moment, says |
+| --- | --- |
+| **Printing** | that it is printing now: for a start from the site, our file under a new task; for a print from elsewhere, the file and task that were attached, the first since a live "plate clear", which is spent by it. |
+| **Delivery** | that this ticket's task, of that file, is complete at its last layer. Only from Printing. |
+
+> **Complete does not mean that the print is good.** A printer goes on to the last
+> layer with nothing on the plate, and then reports it complete. So the requester
+> is told that the printer finished and that somebody has to look, and the tool can
+> move the ticket to **Done** only by saying that a named admin saw the print come
+> out right.
+
+A print that failed is noted with a reason, on somebody's word, also when the
+printer called it complete. That takes the ticket back to **Accepted**, from
+Printing or Delivery, and the requester is told that there will be another try. It is
+the only way back there is. The next start needs a new "plate clear", and a new
+sliced file if the old one has been removed since. A print that is only paused has
+not failed yet, and the app says so: stop it at the printer first.
+
+To revoke the token, change or remove it and restart. The migration only adds two
+tables, a type and two columns, so the previous image runs on top of it.
 
 ### The owner's settings
 

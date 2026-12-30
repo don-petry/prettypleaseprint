@@ -9,7 +9,10 @@ import { resinEstimate, type ResinSettings } from "@/lib/resin";
 import { effectiveSettings, resinSettings } from "@/lib/settings";
 import { StoryProblem, type CommentRow, type StoryRow } from "@/lib/stories";
 import type { LibraryEntryInFull, LibraryRow } from "@/lib/library";
-import { REQUEST_TOKEN_HEADER, isRequestToken, requestToken } from "@/lib/request-token";
+import { REQUEST_TOKEN_HEADER, isToken, requestToken } from "@/lib/request-token";
+import { OPERATOR_TOKEN_HEADER, operatorToken } from "@/lib/operator-token";
+import { operatorActor } from "@/lib/operator";
+import { printerConfigured } from "@/lib/printer-address";
 import { trustedSourceLink } from "@/lib/import-source";
 import type { Prisma } from "@prisma/client";
 
@@ -155,8 +158,39 @@ export function withRequestToken<P = Record<string, string>>(
     const token = requestToken();
     if (token === null) return fail(404, "Not found.");
     if (crossOrigin(request)) return fail(403, "Cross-origin writes are refused.");
-    if (!isRequestToken(token, request.headers.get(REQUEST_TOKEN_HEADER))) {
+    if (!isToken(token, request.headers.get(REQUEST_TOKEN_HEADER))) {
       return fail(401, "This needs the request token.");
+    }
+    return answer(request, context, (params) => handler(request, params));
+  };
+}
+
+/**
+ * `withActor` for the routes under `/api/operator`, which take the operator
+ * token and nothing else: no session, and not the request token.
+ *
+ * The handler is given an actor all the same, because somebody told the tool to
+ * do this: the active admin whose id is in `X-On-Behalf-Of`. So it goes through
+ * the same functions, and the same checks, as that admin's own browser does.
+ * `via` on it puts the token's name beside theirs on every audit row.
+ *
+ * With `printer`, it is a 404 on an instance without one, before anything that
+ * was sent is looked at.
+ */
+export function withOperatorToken<P = Record<string, string>>(handler: Handler<P>, options: { printer?: boolean } = {}) {
+  return withOperatorTokenAlone<P>(async (request, params) => handler(request, await operatorActor(request), params), options);
+}
+
+/** The same with nobody named, for the list of who can be. */
+export function withOperatorTokenAlone<P = Record<string, string>>(
+  handler: (request: Request, params: P) => Promise<Response> | Response, { printer = false } = {},
+) {
+  return async (request: Request, context: Context<P>): Promise<Response> => {
+    const token = operatorToken();
+    if (token === null || (printer && !printerConfigured())) return fail(404, "Not found.");
+    if (crossOrigin(request)) return fail(403, "Cross-origin writes are refused.");
+    if (!isToken(token, request.headers.get(OPERATOR_TOKEN_HEADER))) {
+      return fail(401, "This needs the operator token.");
     }
     return answer(request, context, (params) => handler(request, params));
   };

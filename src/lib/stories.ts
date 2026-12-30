@@ -385,9 +385,15 @@ async function loadForAdmin(actor: Actor, id: number) {
  * Move a ticket one step along the flow. This is both "Accept it" — which is
  * simply `Requested → Accepted` — and every later hop; the button label
  * differs, the operation does not.
+ *
+ * `from`: the only status to move it on from. For whoever cannot see the ticket
+ * as they press, and would otherwise move it twice by asking twice.
  */
-export async function advanceStory(actor: Actor, id: number) {
+export async function advanceStory(actor: Actor, id: number, { from }: { from?: StoryStatus } = {}) {
   const story = await loadForAdmin(actor, id);
+  if (from && story.status !== from) {
+    throw problem(409, `${storyRef(story.id)} is ${story.status.toLowerCase()}, not ${from.toLowerCase()}.`);
+  }
 
   const next = nextStatus(story.status);
   if (!next) throw problem(409, `${story.status} is the end of the line.`);
@@ -398,7 +404,9 @@ export async function advanceStory(actor: Actor, id: number) {
     asProblem(e);
   }
 
-  await db.story.update({ where: { id: story.id }, data: { status: next } });
+  // Only from where it was read: somebody else may have moved it since.
+  const { count } = await db.story.updateMany({ where: { id: story.id, status: story.status }, data: { status: next } });
+  if (count === 0) throw problem(409, `${storyRef(story.id)} was moved by somebody else just now. Look again.`);
   // It may have left the printer, and its sliced file with it.
   await sweepSliced().catch((error) => console.error("[sliced] not swept", error));
 
@@ -621,7 +629,10 @@ export async function withdrawStory(actor: Actor, id: number) {
       throw problem(409, `${ref} is being started on the printer. Ask ${await printerName()} instead.`);
     }
     const files = await tx.slicedFile.findMany({ where: { storyId: story.id, removedAt: null }, select: { storageKey: true } });
+    const prints = await tx.printJobTicket.findMany({ where: { storyId: story.id }, select: { jobId: true } });
     await tx.story.delete({ where: { id: story.id } });
+    // One that others share stays, as theirs.
+    await tx.printJob.deleteMany({ where: { id: { in: prints.map((p) => p.jobId) }, tickets: { none: {} } } });
     return files;
   });
   await Promise.all(sliced.map((file) => discardSliced(file.storageKey)));
