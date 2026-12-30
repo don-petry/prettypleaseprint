@@ -34,7 +34,12 @@ export function cameraSource(env: Record<string, string | undefined> = process.e
   if (!stream || !/^[\w.-]{1,64}$/.test(stream)) {
     throw new Error("CAMERA_STREAM must be the camera’s name in go2rtc: letters, digits, dots and dashes.");
   }
-  const who = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  let who: string;
+  try {
+    who = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  } catch {
+    throw new Error("CAMERA_URL has a name or password with a % that means nothing. Write one that is part of it as %25.");
+  }
   return {
     base: `${url.protocol}//${url.host}${url.pathname.replace(/\/*$/, "/")}`,
     authorization: who === ":" ? null : `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(who)))}`,

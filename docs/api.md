@@ -289,7 +289,7 @@ their own machine. It approves, attaches, passes on what they saw at the printer
 starts, and follows the print. Off unless the instance sets `OPERATOR_TOKEN` — see
 [A token for a printing tool](deployment.md#a-token-for-a-printing-tool). Without
 it everything below is `404`. Without `PRINTER_ADDRESS` all but the first three rows
-are, and [replays](#sending-a-replay), which need a camera and no printer.
+are. [Replays](#sending-a-replay) need a camera, and not a printer.
 
 Two headers on every request: **`X-Operator-Token`**, and **`X-On-Behalf-Of`** with
 the id of the admin who said so. An id that is not an active admin's is `403`. The
@@ -401,9 +401,10 @@ fi
 
 - **`tickets` decides who may watch.** Name every ticket on the plate, each time:
   whoever may open one of them can see the replay. Send the same file again with other
-  tickets to correct it.
+  tickets to correct it. A replay whose last ticket is gone is removed.
 - **The print has to be on record first**, on one of them: started from the site, or
-  attached with `…/job`. A ticket that is still `Requested`, or was declined, is refused.
+  attached with `…/job`. Where the site has no `PRINTER_ADDRESS` there are no such
+  records, and `taskId` is any name of yours for the print. A ticket that is still `Requested`, or was declined, is refused.
 - **One print has one replay.** Another file for the same `taskId` takes the place of
   the one before, once it is whole.
 - It has to be an MP4 with one H.264 picture track, no sound and a length. Anything

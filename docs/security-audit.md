@@ -1130,7 +1130,7 @@ Added after the section above. Off unless `CAMERA_URL` is set. Every row is asse
   owner keeps it to admins. So does the plate in a replay: somebody whose part was on it
   sees the other parts too.
 - **Which tickets were on a plate is the tool's word.** At least one has to have that
-  print on record. Naming one too many shows that person the plate.
+  print on record, where the site has a printer to know it from. Naming one too many shows that person the plate.
 - **A view is ended within about ten seconds, not at once.** What was sent until then is
   with the browser, and can be kept by it.
 - **The limit on views is held in memory**, and starts at none after a restart.

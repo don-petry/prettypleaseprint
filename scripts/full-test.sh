@@ -109,13 +109,13 @@ COMPOSE_FILES_NEEDED="docker-compose.prod.yml docker-compose.build.yml docker-co
 
 # The names docker-compose.prod.yml pins with container_name. They are why
 # only one stack can exist on a machine, whatever its project is called.
-# and docker-compose.test.yml adds the five stand-ins.
+# and docker-compose.test.yml adds the six stand-ins.
 STACK_NAMES="ppp-app ppp-db ppp-migrate ppp-mailpit ppp-printables-stub ppp-thingiverse-stub ppp-search-stub ppp-printer-stub ppp-camera-stub ppp-oidc-stub"
 
 # What docker-compose.test.yml publishes on the host. APP_PORT,
-# MAILPIT_UI_PORT, PRINTABLES_STUB_PORT, THINGIVERSE_STUB_PORT, SEARCH_STUB_PORT, PRINTER_STUB_PORT and
-# OIDC_STUB_PORT could move seven of them, but this script unsets them all, so the
-# nine are fixed.
+# MAILPIT_UI_PORT, PRINTABLES_STUB_PORT, THINGIVERSE_STUB_PORT, SEARCH_STUB_PORT, PRINTER_STUB_PORT,
+# CAMERA_STUB_PORT and OIDC_STUB_PORT could move eight of them, but this script unsets
+# them all, so the ten are fixed.
 # PPP_FULLTEST_PORTS exists for this script's own tests, which have to run on
 # machines where 3000 is taken.
 PORTS="${PPP_FULLTEST_PORTS:-3000 5432 1025 8025 4010 4020 4030 4040 4050 4061}"
@@ -397,7 +397,9 @@ unset DB_PASSWORD APP_URL APP_PORT BETTER_AUTH_SECRET BETTER_AUTH_URL \
   OIDC_CONFIRM_WITHOUT_AUTH_TIME \
   RESEND_API_KEY PASSKEY_RP_ID PASSKEY_RP_NAME COMPOSE_PROFILES COMPOSE_FILE \
   COMPOSE_PROJECT_NAME DATA_ROOT HIBP_DISABLED BUILD_VOLUME RESIN_TIMING RESIN_COST \
-  REQUEST_TOKEN OPERATOR_TOKEN PRINTER_ADDRESS PRINTER_STUB_PORT PRINTER_STUB_URL
+  REQUEST_TOKEN OPERATOR_TOKEN PRINTER_ADDRESS PRINTER_STUB_PORT PRINTER_STUB_URL \
+  CAMERA_STUB_PORT CAMERA_STUB_URL CAMERA_URL CAMERA_STREAM CAMERA_VIEW_MINUTES CAMERA_ADMINS_ONLY \
+  REPLAY_KEEP_DAYS REPLAY_MAX_GB
 
 # Outside the repository on purpose: the data tree ends up owned by container
 # uids, and inside the checkout it would be walked into the next build context.

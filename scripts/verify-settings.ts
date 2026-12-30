@@ -561,6 +561,29 @@ async function main() {
   }
 
   // ------------------------------------------------------------------
+  section("who may watch the camera");
+  page = await settingsPage(owner);
+  if (!page.includes('data-setting="cameraAdminsOnly"') || isLocked(page, "cameraAdminsOnly")) {
+    console.info("  skip  there is no camera, or CAMERA_ADMINS_ONLY says who may");
+  } else {
+    const watching = async () => (await client.raw(`${APP}/api/camera/views`, { method: "POST" })).status;
+    const change = async () => changesOf((await changedRows()).at(-1));
+    const ticked = await owner.save(page, { cameraAdminsOnly: "on" });
+    check("ticking the box keeps it to admins, from the next request on",
+          landed(ticked).includes("result=saved") && (await row())?.cameraAdminsOnly === true && (await watching()) === 403, landed(ticked));
+    check("and is recorded", same(await change(), { cameraAdminsOnly: { from: false, to: true } }), JSON.stringify(await change()));
+    page = await settingsPage(owner);
+    check("the page shows it ticked, and saving that again changes nothing",
+          /<input[^>]*name="cameraAdminsOnly"[^>]*checked=""|<input[^>]*checked=""[^>]*name="cameraAdminsOnly"/.test(page) &&
+          landed(await owner.save(page, {})).includes("result=unchanged"));
+    const unticked = await owner.save(page, { cameraAdminsOnly: [] });
+    check("unticking it lets members watch again",
+          landed(unticked).includes("result=saved") && (await row())?.cameraAdminsOnly === false && (await watching()) === 201 &&
+          same(await change(), { cameraAdminsOnly: { from: true, to: false } }), landed(unticked));
+    await db.auditEvent.deleteMany({ where: { action: "settings.changed" } });
+  }
+
+  // ------------------------------------------------------------------
   section("the name mail is sent under");
   page = await settingsPage(owner);
   if (isLocked(page, "mailFromName")) {

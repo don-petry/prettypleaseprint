@@ -1,7 +1,7 @@
 /**
- * An app without a camera, for `verify:camera`, which runs it as a child
- * process: the stack under test has one, so this is the only way to see an
- * instance that has not. Never by hand.
+ * An app without a camera, or with one and no printer, for `verify:camera`,
+ * which runs it as a child process: the stack under test has both, so this is
+ * the only way to see an instance that has not. Never by hand.
  *
  *   tsx --import ./scripts/_server-only.mjs scripts/camera-probe.ts
  */
@@ -18,7 +18,7 @@ async function main() {
   }
   const answers: Record<string, unknown> = {};
   if (refused === null) {
-    const { mayWatch, openView } = await import("../src/lib/camera");
+    const { endView, mayWatch, openView } = await import("../src/lib/camera");
     const { listReplays, oneReplay, openReplay, replayVideo, replaysOf } = await import("../src/lib/replays");
     const { buildCsp } = await import("../src/lib/csp");
     const { cameraConfigured } = await import("../src/lib/camera-source");
@@ -29,11 +29,17 @@ async function main() {
     };
     answers.watch = await mayWatch(admin);
     answers.view = await status(() => openView(admin));
+    answers.end = await status(async () => endView(admin, "x"));
     answers.list = await status(() => listReplays(admin));
     answers.one = await status(() => oneReplay(admin, "x"));
     answers.onTicket = await status(() => replaysOf(admin, 1));
     answers.video = await status(() => replayVideo(admin, "x", new Request("http://localhost/")));
     answers.send = await status(() => openReplay(admin, {}));
+    // With a camera and no printer: a print that nothing put on record.
+    if (process.env.PROBE_TICKET) {
+      const sent = await status(() => openReplay(admin, { taskId: "by-hand", tickets: [Number(process.env.PROBE_TICKET)], size: 1, sha256: "0".repeat(64) }));
+      answers.sent = typeof sent === "number" ? sent : Boolean((sent as { upload?: unknown }).upload);
+    }
     answers.policy = buildCsp("n", true, cameraConfigured());
     answers.documented = Object.keys((await buildOpenApiDocument()).paths).filter((path) => /camera|replay/.test(path));
   }

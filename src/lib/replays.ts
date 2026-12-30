@@ -9,6 +9,7 @@ import { cameraConfigured, replayTotalBytes } from "@/lib/camera-source";
 import { db } from "@/lib/db";
 import { MP4_PROBLEM, readMp4 } from "@/lib/mp4";
 import { onIt } from "@/lib/now-printing";
+import { printerConfigured } from "@/lib/printer-address";
 import { relay } from "@/lib/relay";
 import { discardReplays, kept, sweepReplays } from "@/lib/replay-retention";
 import { signature, storyRef, storyScope, type Actor } from "@/lib/scope";
@@ -84,14 +85,18 @@ const inTurn = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => db.$tr
   return work(tx);
 }, { timeout: 60_000, maxWait: 20_000 });
 
-/** The tickets, all of them there and past being asked for, and one with this print on record. Returns when it was. */
+/**
+ * The tickets, all of them there and past being asked for, and one with this
+ * print on record. Without a printer nothing puts a print on record, and then
+ * the sender's word is all there is. Returns when the print was.
+ */
 async function printOn(taskId: string, tickets: number[]): Promise<Date> {
   const stories = await db.story.findMany({ where: { id: { in: tickets } }, select: { id: true, status: true } });
   const missing = tickets.filter((id) => !stories.some((s) => s.id === id));
   if (missing.length) throw problem(404, `There is no ticket ${missing.join(", ")}.`);
   const early = stories.find((s) => s.status === "Requested" || s.status === "Declined");
   if (early) throw problem(409, `${storyRef(early.id)} is ${early.status.toLowerCase()}. It cannot have been on the plate.`);
-  if (!(await db.story.count({ where: { AND: [{ id: { in: tickets } }, onIt(taskId)] } }))) {
+  if (printerConfigured() && !(await db.story.count({ where: { AND: [{ id: { in: tickets } }, onIt(taskId)] } }))) {
     throw problem(409, "None of those tickets has that print on record. Attach the print first.");
   }
   const job = await db.printJob.findUnique({ where: { taskId } });

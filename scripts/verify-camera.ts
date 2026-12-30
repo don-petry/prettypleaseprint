@@ -167,7 +167,7 @@ async function main() {
   const secret = at(Object.assign(new URL("http://go2rtc.example:1984"), { username: "me", password: "pä" }).href)()!;
   check("a name and password become a header, and leave the address", secret.base === "http://go2rtc.example:1984/" &&
         Buffer.from(secret.authorization!.slice(6), "base64").toString() === "me:pä", secret);
-  for (const bad of ["go2rtc-somewhere", "ftp://hidden-host/x", "http://hidden-host/?src=x", "http://hidden-host/#x", "rtsp://hidden-host/x"]) {
+  for (const bad of ["go2rtc-somewhere", "ftp://hidden-host/x", "http://hidden-host/?src=x", "http://hidden-host/#x", "rtsp://hidden-host/x", "http://%zz@hidden-host/"]) {
     const no = threw(at(bad));
     check(`${bad.slice(0, 12)}… is refused by the variable’s name, without its value`, no.startsWith("CAMERA_URL") && !no.includes("hidden-host") && !no.includes("somewhere"), no);
   }
@@ -231,7 +231,7 @@ async function main() {
   const off = await probe({ CAMERA_URL: "", CAMERA_STREAM: "" });
   const { policy, ...none } = off.answers;
   check("without CAMERA_URL there is no view, no replay and no sending one, for an admin either",
-        JSON.stringify(none) === JSON.stringify({ watch: false, view: 404, list: 404, one: null, onTicket: [], video: 404, send: 404, documented: [] }), off);
+        JSON.stringify(none) === JSON.stringify({ watch: false, view: 404, end: 404, list: 404, one: null, onTicket: [], video: 404, send: 404, documented: [] }), off);
   check("and the policy is what it was", policy === buildCsp("n", true) && !String(policy).includes("media-src"), policy);
   const wrong = await probe({ CAMERA_URL: "rtsp://hidden-host/video", CAMERA_STREAM: "printer" });
   check("a wrong address stops the app by name, and is not repeated", /^CAMERA_URL/.test(wrong.refused ?? "") && !wrong.refused!.includes("hidden"), wrong);
@@ -477,6 +477,9 @@ async function main() {
   check("one that was only asked for cannot have been printed", (await opened("plate-1", [mug, fresh], film)).status === 409);
   const unknown = await opened("plate-9", [mug], film);
   check("a print that none of them has on record is refused", unknown.status === 409 && /on record/.test(unknown.body.error), unknown.text);
+  const byHand = await probe({ CAMERA_URL: "http://127.0.0.1:9", CAMERA_STREAM: "printer", PRINTER_ADDRESS: "", PROBE_TICKET: String(mug) });
+  check("but not where there is no printer to put one there", byHand.answers.sent === true, byHand);
+  await db.printReplay.deleteMany();
   check("so is one of half a gigabyte and a byte", (await op("POST", "", { taskId: "plate-1", tickets: [mug], size: 512 * 1024 * 1024 + 1, sha256: "0".repeat(64) })).status === 413);
 
   const first = await opened("plate-1", [mug, lamp], film);
@@ -576,6 +579,24 @@ async function main() {
   const noRoom = await opened("plate-2", [mug], replayFile(4));
   check("with all of them past what they may take together, another is refused", noRoom.status === 507 && /no room/.test(noRoom.body.error), noRoom.text);
   await db.printReplay.deleteMany({ where: { taskId: { startsWith: "heavy-" } } });
+
+  // A print that was attached to the wrong ticket, with its replay, and then to the right one.
+  const [notHis, hers] = [await ticket(brunoB, "Bruno’s hook", "Accepted"), await ticket(aylaB, "Ayla’s hook", "Accepted")];
+  const attach = async (id: number) => nobody.send("POST", `/api/operator/requests/${id}/job`, {
+    filename: "hook.goo", modelSha256: sha256(Buffer.from((await rubenB.send("GET", `/api/models/${id}`)).text, "latin1")),
+    sha256: "2".repeat(64), taskId: "plate-4", layers: 100, exposureS: 2,
+  }, { "x-operator-token": TOKEN, "x-on-behalf-of": kwame.id });
+  const first4 = await attach(notHis);
+  const hook = await sendReplay("plate-4", [notHis], replayFile(6));
+  const hookUrl = `/api/replays/${hook.body.replay?.id}/video`;
+  const had = await get(brunoB, {}, hookUrl);
+  const moved = await attach(hers);
+  check("when a print’s record goes to another ticket, the first one no longer has its replay",
+        first4.status === 201 && had.status === 200 && moved.status === 201 && (await get(brunoB, {}, hookUrl)).status === 404, [first4.text, had.status, moved.text]);
+  const again4 = await sendReplay("plate-4", [hers], replayFile(6));
+  const hersUrl = `/api/replays/${again4.body.replay?.id}/video`;
+  check("and the other has it once it is sent for that one", (await get(aylaB, {}, hersUrl)).status === 200 && (await get(brunoB, {}, hersUrl)).status === 404, again4.text);
+  await op("DELETE", `/${again4.body.replay?.id}`);
 
   await opened("plate-2", [mug], replayFile(4));
   await db.printReplay.updateMany({ where: { completedAt: null }, data: { createdAt: new Date(Date.now() - 25 * 3_600_000) } });

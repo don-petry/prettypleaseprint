@@ -97,6 +97,7 @@ export async function viewOf(actor: Actor, id: string): Promise<View> {
 }
 
 export function endView(actor: Actor, id: string): void {
+  if (!cameraConfigured()) throw problem(404, "Not found.");
   const view = views.get(id);
   if (view?.userId === actor.id) close(view);
 }

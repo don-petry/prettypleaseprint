@@ -604,7 +604,7 @@ through it too.
 table that joins the two, and there is no second rule. The same scope picks the titles
 that are said beside it. One plate is one row and one file, by the printer's id for the
 print, however many tickets were on it. When a print's record is moved
-to another ticket, the first one loses the replay; the sender names the new one.
+to another ticket, the first one loses the replay, and the sender sends it for the new one.
 
 **The policy gets one directive, where there is a camera.** `media-src 'self' blob:` is
 for the live view: in Chrome a `MediaSource` can only be given to a `<video>` as an
