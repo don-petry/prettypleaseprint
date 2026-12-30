@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 
-import { currentUser } from "@/lib/authz";
+import { currentUser, stillActor } from "@/lib/authz";
 import { storedSize } from "@/lib/build-volume";
 import { storyRef, type Actor } from "@/lib/scope";
 import { resinEstimate, type ResinSettings } from "@/lib/resin";
@@ -96,6 +96,11 @@ type Context<P> = { params: Promise<P> };
 type Options = {
   /** Refuse anyone but the printer owner, with 403. */
   admin?: boolean;
+  /**
+   * A page asks this by itself for as long as it is open, so it does not count
+   * as somebody using the app: the session runs out as if it was not asked.
+   */
+  byItself?: boolean;
 };
 
 /**
@@ -116,7 +121,7 @@ export function withActor<P = Record<string, string>>(
       return fail(403, "Cross-origin writes are refused.");
     }
 
-    const actor = await currentUser();
+    const actor = options.byItself ? await stillActor(request.headers) : await currentUser();
     if (!actor) return fail(401, "Sign in first.");
 
     if (options.admin && actor.role !== "admin") {

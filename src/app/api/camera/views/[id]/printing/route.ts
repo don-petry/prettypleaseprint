@@ -9,4 +9,4 @@ export const dynamic = "force-dynamic";
 export const GET = withActor<{ id: string }>(async (_request, actor, { id }) => {
   await viewOf(actor, id);
   return ok({ printing: await nowPrinting(actor) });
-});
+}, { byItself: true });

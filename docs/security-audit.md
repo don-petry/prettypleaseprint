@@ -1115,7 +1115,7 @@ Added after the section above. Off unless `CAMERA_URL` is set. Every row is asse
 | The app is made to fetch something else | The address is in the environment only. Nothing from a request goes into it but which of two fixed paths. A redirect is not followed. |
 | The camera's address gets out | It is in no page, answer, header, error or audit row. Every failure of the camera is the same `502`. The server's log may have it. |
 | Somebody watches who may not | Every request needs a session and a view of one's own, and a member is refused where it is kept to admins. Somebody else's view is answered like one that is over. |
-| Somebody goes on watching after they were suspended or signed out | A running answer looks again every ten seconds, and ends. That goes for a replay too. It does not count as activity: a session that is running out runs out. |
+| Somebody goes on watching after they were suspended or signed out | A running answer looks again every ten seconds, and ends. That goes for a replay too. Neither that nor what a page left open goes on asking for counts as activity: a session that is running out runs out. Beginning to watch counts, and so does saying after ten minutes that one is still there. |
 | The camera runs all night | Nothing is asked of it without a view, and a view ends. Its connection closes with the browser's, on a timeout and on an error. The suite counts them. |
 | Watching is used to wear the app out | Two views a person, six in all, one still a second in each. What is passed on is read at the browser's speed and not held. |
 | go2rtc is broken, or not what it was taken for | The start of a video, its silence and a still each have a limit in time and size. What is not H.264 without sound, or a JPEG, is not passed on. |

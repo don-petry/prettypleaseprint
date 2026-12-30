@@ -323,6 +323,23 @@ async function main() {
   await end(brunoB, brunoView);
 
   // ------------------------------------------------------------------
+  section("watching is not using the app");
+  const unattended = await openView(chloeB);
+  // As if she had last done something ten minutes ago, of the twenty there are.
+  const runsOut = new Date(Date.now() + 10 * 60_000);
+  await db.session.updateMany({ where: { userId: chloe.id }, data: { expiresAt: runsOut } });
+  const lastsUntil = async () => Math.max(...(await db.session.findMany({ where: { userId: chloe.id } })).map((x) => x.expiresAt.getTime()));
+  const byItself = await watch(chloeB, unattended);
+  byItself.hangUp();
+  const asks = [(await chloeB.send("GET", `${unattended}/printing`)).status, (await chloeB.send("GET", `${unattended}/still`)).status, (await chloeB.send("DELETE", unattended)).status];
+  check("what a page left open asks for by itself does not put off the end of a session",
+        byItself.status === 200 && asks.every((status) => status === 200) && await lastsUntil() === runsOut.getTime(), [byItself.status, asks, (await lastsUntil() - runsOut.getTime()) / 1000]);
+  const anew = await openView(chloeB);
+  check("somebody who begins to watch does", await lastsUntil() > runsOut.getTime() + 9 * 60_000);
+  await end(chloeB, anew);
+  await until(0, 2_000);
+
+  // ------------------------------------------------------------------
   section("how many");
   const mine = [await openView(aylaB), await openView(aylaB)];
   const third = await aylaB.send("POST", "/api/camera/views");

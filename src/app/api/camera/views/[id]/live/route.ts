@@ -5,4 +5,4 @@ import { liveVideo } from "@/lib/camera";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withActor<{ id: string }>((request, actor, { id }) => liveVideo(actor, id, request));
+export const GET = withActor<{ id: string }>((request, actor, { id }) => liveVideo(actor, id, request), { byItself: true });

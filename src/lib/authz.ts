@@ -62,6 +62,8 @@ export const currentUser = cache(async (): Promise<Actor | null> => actorOf(awai
  * whether whoever it goes to is still somebody. Asked anew each time, by the
  * headers they came with. It does not push the session's end out, since an
  * answer that is under way can no longer send the cookie that goes with that.
+ * Also for what an open page asks by itself (`byItself` in src/lib/api.ts), so
+ * that nobody stays signed in by leaving it open.
  */
 export const stillActor = (from: Headers) => actorOf(from, { disableRefresh: true });
 

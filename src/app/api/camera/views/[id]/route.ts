@@ -8,4 +8,4 @@ export const dynamic = "force-dynamic";
 export const DELETE = withActor<{ id: string }>((_request, actor, { id }) => {
   endView(actor, id);
   return ok({ ended: true });
-});
+}, { byItself: true });
